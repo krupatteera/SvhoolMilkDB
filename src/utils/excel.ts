@@ -1,0 +1,105 @@
+import * as XLSX from 'xlsx';
+import { Classroom, Student, Teacher } from '../types';
+
+export function downloadTeacherTemplate() {
+  const ws = XLSX.utils.aoa_to_sheet([['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน']]);
+  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Template_ครู');
+  XLSX.writeFile(wb, 'แบบฟอร์มนำเข้าข้อมูลครู.xlsx');
+}
+
+export function exportTeachersExcel(teachers: Teacher[], academicYearName: string) {
+  const sorted = [...teachers].sort((a, b) => a.orderNo - b.orderNo);
+  const rows = [
+    ['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน'],
+    ...sorted.map((t) => [t.orderNo, t.fullName, t.username, t.password]),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อครู');
+  XLSX.writeFile(wb, `รายชื่อครู_ปีการศึกษา_${academicYearName || 'ปัจจุบัน'}.xlsx`);
+}
+
+export async function parseTeachersExcel(
+  file: File
+): Promise<Array<{ orderNo: number; fullName: string; username: string; password: string }>> {
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const sheetName = wb.SheetNames[0];
+  const ws = wb.Sheets[sheetName];
+  const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+
+  const parsed: Array<{ orderNo: number; fullName: string; username: string; password: string }> = [];
+  data.forEach((row, index) => {
+    const orderRaw = row['ลำดับที่'] ?? row['orderNo'] ?? row['ลำดับ'] ?? index + 1;
+    const fullName = String(row['ชื่อ-นามสกุล'] ?? row['ชื่อ'] ?? row['fullName'] ?? '').trim();
+    const username = String(row['รหัสผู้ใช้งาน'] ?? row['username'] ?? row['ชื่อผู้ใช้'] ?? '').trim();
+    const password = String(row['รหัสผ่าน'] ?? row['password'] ?? '').trim();
+    const orderNo = Number(orderRaw) || index + 1;
+    if (fullName && username) {
+      parsed.push({
+        orderNo,
+        fullName,
+        username,
+        password: password || '1234',
+      });
+    }
+  });
+  return parsed;
+}
+
+export function downloadStudentTemplate() {
+  const ws = XLSX.utils.aoa_to_sheet([['ลำดับที่', 'ชื่อนักเรียน', 'ชั้นเรียน']]);
+  ws['!cols'] = [{ wch: 12 }, { wch: 32 }, { wch: 16 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Template_นักเรียน');
+  XLSX.writeFile(wb, 'แบบฟอร์มนำเข้าข้อมูลนักเรียน.xlsx');
+}
+
+export function exportStudentsExcel(
+  students: Student[],
+  classrooms: Classroom[],
+  academicYearName: string,
+  filterLabel?: string
+) {
+  const roomMap = new Map(classrooms.map((c) => [c.id, c.displayName]));
+  const sorted = [...students].sort((a, b) => a.orderNo - b.orderNo);
+  const rows = [
+    ['ลำดับที่', 'ชื่อนักเรียน', 'ชั้นเรียน'],
+    ...sorted.map((s) => [s.orderNo, s.fullName, roomMap.get(s.classroomId) || '']),
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 12 }, { wch: 32 }, { wch: 16 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อนักเรียน');
+  const suffix = filterLabel ? `_${filterLabel}` : '';
+  XLSX.writeFile(wb, `รายชื่อนักเรียน_ปีการศึกษา_${academicYearName || 'ปัจจุบัน'}${suffix}.xlsx`);
+}
+
+export async function parseStudentsExcel(
+  file: File
+): Promise<Array<{ orderNo: number; fullName: string; classroomName: string }>> {
+  const buffer = await file.arrayBuffer();
+  const wb = XLSX.read(buffer, { type: 'array' });
+  const sheetName = wb.SheetNames[0];
+  const ws = wb.Sheets[sheetName];
+  const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+
+  const parsed: Array<{ orderNo: number; fullName: string; classroomName: string }> = [];
+  data.forEach((row, index) => {
+    const orderRaw = row['ลำดับที่'] ?? row['orderNo'] ?? row['ลำดับ'] ?? index + 1;
+    const fullName = String(row['ชื่อนักเรียน'] ?? row['ชื่อ-นามสกุล'] ?? row['fullName'] ?? '').trim();
+    const classroomName = String(row['ชั้นเรียน'] ?? row['ห้องเรียน'] ?? row['classroom'] ?? '').trim();
+    const orderNo = Number(orderRaw) || index + 1;
+    if (fullName) {
+      parsed.push({
+        orderNo,
+        fullName,
+        classroomName,
+      });
+    }
+  });
+  return parsed;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ระบบบันทึกการดื่มนมนักเรียน",
+  "description": "ระบบบันทึกและติดตามการดื่มนมนักเรียนสำหรับโรงเรียน เชื่อมต่อฐานข้อมูล Google Sheets พร้อมรายงานรายวันและรายเดือน",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
