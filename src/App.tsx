@@ -34,6 +34,7 @@ import {
 } from './services/googleAuth';
 import {
   AuthExpiredError,
+  DEFAULT_GAS_WEBAPP_URL,
   DEFAULT_SPREADSHEET_ID,
   DbConnectionContext,
   DbConnectionMode,
@@ -121,7 +122,7 @@ export default function App() {
     () =>
       (import.meta.env.VITE_GAS_WEBAPP_URL as string | undefined) ||
       localStorage.getItem(GAS_URL_STORAGE_KEY) ||
-      ''
+      DEFAULT_GAS_WEBAPP_URL
   );
   const [connectionMode, setConnectionMode] = useState<DbConnectionMode>('disconnected');
   const [connectModalOpen, setConnectModalOpen] = useState(false);

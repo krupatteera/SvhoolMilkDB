@@ -12,6 +12,8 @@ import {
 } from '../types';
 
 export const DEFAULT_SPREADSHEET_ID = '1GZ-FXepC4BKDHtuQs3zBCfquWgYR4mc39hIQPs3fnFw';
+export const DEFAULT_GAS_WEBAPP_URL =
+  'https://script.google.com/macros/s/AKfycbx3LQ0daGre0aA17o8Oy-kkhHS1Y8pPMt_bmqWKccWavE5Vb4CnnG60OsRlSf_dzjPS/exec';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
 
 export type DbConnectionMode = 'api' | 'gas' | 'oauth' | 'public-ro' | 'disconnected';
@@ -86,13 +88,16 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
     if (row[0]) settingsMap.set(String(row[0]), String(row[1] ?? ''));
   });
 
+  const rawPin = settingsMap.get('adminPin') || '';
+  const normalizedPin = /^\d{6}$/.test(rawPin) ? rawPin : rawPin === '0' || !rawPin ? '000000' : rawPin;
+
   const settings: SystemSettings = {
     schoolName: settingsMap.get('schoolName') || '',
     affiliation: settingsMap.get('affiliation') || '',
     logoUrl: settingsMap.get('logoUrl') || '',
-    adminPin: settingsMap.get('adminPin') || '000000',
+    adminPin: normalizedPin,
     activeAcademicYearId: settingsMap.get('activeAcademicYearId') || '',
-    gasWebAppUrl: settingsMap.get('gasWebAppUrl') || '',
+    gasWebAppUrl: settingsMap.get('gasWebAppUrl') || DEFAULT_GAS_WEBAPP_URL,
   };
 
   const academicYears: AcademicYear[] = (rowsMap.AcademicYears || [])

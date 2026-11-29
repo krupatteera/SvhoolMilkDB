@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Copy, Check, ExternalLink, Link2, Code2, Shield } from 'lucide-react';
 import { Modal } from './Modal';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { buildAppsScriptCode } from '../../utils/gasTemplate';
+import { buildAppsScriptCode, DEFAULT_GAS_WEBAPP_URL } from '../../utils/gasTemplate';
 import { DEFAULT_SPREADSHEET_ID, extractSpreadsheetId } from '../../services/sheetsDb';
 import { getSavedGoogleClientId } from '../../services/googleAuth';
 import { showSuccess, showWarning } from '../../utils/swal';
@@ -26,12 +26,12 @@ export const DirectSheetConnectModal: React.FC<DirectSheetConnectModalProps> = (
 }) => {
   const [tab, setTab] = useState<'gas' | 'oauth'>('gas');
   const [sheetInput, setSheetInput] = useState(spreadsheetId || DEFAULT_SPREADSHEET_ID);
-  const [gasInput, setGasInput] = useState(gasUrl || '');
+  const [gasInput, setGasInput] = useState(gasUrl || DEFAULT_GAS_WEBAPP_URL);
   const [clientIdInput, setClientIdInput] = useState(getSavedGoogleClientId());
   const [copied, setCopied] = useState(false);
 
   const effectiveSheetId = extractSpreadsheetId(sheetInput) || DEFAULT_SPREADSHEET_ID;
-  const gasCode = buildAppsScriptCode(effectiveSheetId);
+  const gasCode = buildAppsScriptCode(effectiveSheetId, gasInput.trim() || DEFAULT_GAS_WEBAPP_URL);
 
   const handleCopyCode = async () => {
     try {

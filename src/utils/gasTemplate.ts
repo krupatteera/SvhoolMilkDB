@@ -1,5 +1,12 @@
-export function buildAppsScriptCode(spreadsheetId: string): string {
+export const DEFAULT_GAS_WEBAPP_URL =
+  'https://script.google.com/macros/s/AKfycbx3LQ0daGre0aA17o8Oy-kkhHS1Y8pPMt_bmqWKccWavE5Vb4CnnG60OsRlSf_dzjPS/exec';
+
+export function buildAppsScriptCode(
+  spreadsheetId: string,
+  webAppUrl: string = DEFAULT_GAS_WEBAPP_URL
+): string {
   return `const SPREADSHEET_ID = '${spreadsheetId}';
+const WEBAPP_URL = '${webAppUrl}';
 
 const SCHEMAS = {
   Settings: ['key', 'value'],
@@ -12,24 +19,53 @@ const SCHEMAS = {
   MilkRecords: ['id', 'academicYearId', 'date', 'classroomId', 'studentId', 'status', 'note', 'recordedBy', 'updatedAt']
 };
 
+function writeRowsAsText(sheet, rows) {
+  sheet.clearContents();
+  if (!rows || rows.length === 0) return;
+  var numRows = rows.length;
+  var numCols = rows[0].length;
+  var textRows = rows.map(function(row) {
+    return row.map(function(cell) {
+      return cell === null || cell === undefined ? '' : String(cell);
+    });
+  });
+  var range = sheet.getRange(1, 1, numRows, numCols);
+  range.setNumberFormat('@');
+  range.setValues(textRows);
+}
+
 function ensureStructure(ss) {
   Object.keys(SCHEMAS).forEach(function(name) {
     var sheet = ss.getSheetByName(name);
     if (!sheet) {
       sheet = ss.insertSheet(name);
-      sheet.getRange(1, 1, 1, SCHEMAS[name].length).setValues([SCHEMAS[name]]);
       if (name === 'Settings') {
-        sheet.getRange(2, 1, 6, 2).setValues([
+        writeRowsAsText(sheet, [
+          SCHEMAS[name],
           ['schoolName', ''],
           ['affiliation', ''],
           ['logoUrl', ''],
           ['adminPin', '000000'],
           ['activeAcademicYearId', ''],
-          ['gasWebAppUrl', '']
+          ['gasWebAppUrl', WEBAPP_URL]
         ]);
+      } else {
+        writeRowsAsText(sheet, [SCHEMAS[name]]);
       }
     } else if (sheet.getLastRow() === 0) {
-      sheet.getRange(1, 1, 1, SCHEMAS[name].length).setValues([SCHEMAS[name]]);
+      if (name === 'Settings') {
+        writeRowsAsText(sheet, [
+          SCHEMAS[name],
+          ['schoolName', ''],
+          ['affiliation', ''],
+          ['logoUrl', ''],
+          ['adminPin', '000000'],
+          ['activeAcademicYearId', ''],
+          ['gasWebAppUrl', WEBAPP_URL]
+        ]);
+      } else {
+        writeRowsAsText(sheet, [SCHEMAS[name]]);
+      }
     }
   });
 }
@@ -37,12 +73,9 @@ function ensureStructure(ss) {
 function readSheetRows(ss, name) {
   var sheet = ss.getSheetByName(name);
   if (!sheet || sheet.getLastRow() <= 1) return [];
-  var values = sheet.getDataRange().getValues();
+  var values = sheet.getDataRange().getDisplayValues();
   return values.slice(1).map(function(row) {
     return row.map(function(cell) {
-      if (cell instanceof Date) {
-        return Utilities.formatDate(cell, ss.getSpreadsheetTimeZone(), 'yyyy-MM-dd');
-      }
       return String(cell === null || cell === undefined ? '' : cell);
     });
   });
@@ -62,7 +95,7 @@ function doGet(e) {
     Object.keys(SCHEMAS).forEach(function(name) {
       result[name] = readSheetRows(ss, name);
     });
-    return jsonOutput({ ok: true, data: result });
+    return jsonOutput({ ok: true, webAppUrl: WEBAPP_URL, data: result });
   } catch (err) {
     return jsonOutput({ ok: false, error: err.message });
   }
@@ -76,32 +109,28 @@ function doPost(e) {
 
     if (payload.action === 'replaceSheet' && payload.sheetName && SCHEMAS[payload.sheetName]) {
       var sheet = ss.getSheetByName(payload.sheetName);
-      sheet.clearContents();
       var headers = SCHEMAS[payload.sheetName];
       var rows = [headers].concat(payload.rows || []);
-      if (rows.length > 0) {
-        sheet.getRange(1, 1, rows.length, headers.length).setValues(rows);
-      }
+      writeRowsAsText(sheet, rows);
       return jsonOutput({ ok: true });
     }
 
     if (payload.action === 'resetAll') {
       Object.keys(SCHEMAS).forEach(function(name) {
         var sheet = ss.getSheetByName(name);
-        sheet.clearContents();
         var headers = SCHEMAS[name];
         if (name === 'Settings') {
-          var initRows = [
+          writeRowsAsText(sheet, [
             headers,
             ['schoolName', ''],
             ['affiliation', ''],
             ['logoUrl', ''],
             ['adminPin', payload.keepAdminPin || '000000'],
-            ['activeAcademicYearId', '']
-          ];
-          sheet.getRange(1, 1, initRows.length, 2).setValues(initRows);
+            ['activeAcademicYearId', ''],
+            ['gasWebAppUrl', WEBAPP_URL]
+          ]);
         } else {
-          sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+          writeRowsAsText(sheet, [headers]);
         }
       });
       return jsonOutput({ ok: true });
