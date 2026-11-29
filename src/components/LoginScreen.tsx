@@ -8,32 +8,43 @@ import {
   LogIn,
   RefreshCw,
   Building2,
+  ExternalLink,
+  Settings2,
 } from 'lucide-react';
 import { SystemSettings } from '../types';
+import { DbConnectionMode } from '../services/sheetsDb';
 import { GoogleSignInButton } from './ui/GoogleSignInButton';
 
 interface LoginScreenProps {
   settings: SystemSettings;
-  isGoogleConnected: boolean;
+  connectionMode: DbConnectionMode;
+  spreadsheetId: string;
   isLoadingData: boolean;
-  googleUserEmail?: string | null;
   activeYearName?: string;
   onGoogleSignIn: () => void;
+  onOpenConnectModal: () => void;
   onRefreshData: () => void;
-  onConnectExistingSheet?: () => void;
   onTeacherLogin: (username: string, password: string) => void;
   onOpenAdminModal: () => void;
 }
 
+const MODE_LABELS: Record<DbConnectionMode, string> = {
+  api: 'เชื่อมต่อตรง (Server API)',
+  gas: 'เชื่อมต่อตรง (Apps Script)',
+  oauth: 'เชื่อมต่อแล้ว (Google OAuth)',
+  'public-ro': 'อ่านข้อมูลสาธารณะ (รอตั้งค่าสิทธิ์เขียน)',
+  disconnected: 'ยังไม่เชื่อมต่อสิทธิ์แก้ไข',
+};
+
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   settings,
-  isGoogleConnected,
+  connectionMode,
+  spreadsheetId,
   isLoadingData,
-  googleUserEmail,
   activeYearName,
   onGoogleSignIn,
+  onOpenConnectModal,
   onRefreshData,
-  onConnectExistingSheet,
   onTeacherLogin,
   onOpenAdminModal,
 }) => {
@@ -48,20 +59,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
   const displaySchoolName = settings.schoolName || 'โรงเรียน (รอตั้งค่าข้อมูล)';
   const displayAffiliation = settings.affiliation || 'สังกัด (รอตั้งค่าข้อมูล)';
+  const isWritableConnected =
+    connectionMode === 'api' || connectionMode === 'gas' || connectionMode === 'oauth';
 
   return (
     <div className="min-h-screen flex flex-col justify-between bg-[#F4F9FA] relative overflow-x-hidden">
-      {/* Subtle top decorative band */}
       <div className="h-2 w-full bg-gradient-to-r from-[#0C7C82] via-[#35B4B0] to-[#26A69A]" />
 
       <main className="flex-1 flex items-center justify-center px-4 py-8 sm:px-6 lg:px-8">
         <div className="w-full max-w-4xl">
           {/* Horizontal Login Card */}
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden grid grid-cols-1 md:grid-cols-12">
-            {/* Left Side: School Identity & Branding */}
+            {/* Left Side: School Identity & Google Sheets Direct Link */}
             <div className="md:col-span-6 bg-gradient-to-br from-[#0C7C82] to-[#35B4B0] text-white p-8 sm:p-10 flex flex-col justify-between">
               <div className="space-y-6">
-                {/* School Logo */}
                 <div className="flex items-center gap-4">
                   <div className="w-20 h-20 rounded-2xl bg-white/95 p-2 shadow-sm flex items-center justify-center shrink-0 overflow-hidden">
                     {settings.logoUrl && !logoError ? (
@@ -85,7 +96,6 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   )}
                 </div>
 
-                {/* Large Main Title */}
                 <div className="space-y-3">
                   <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-snug text-white">
                     ระบบบันทึกการดื่มนมนักเรียน
@@ -109,62 +119,63 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </div>
               </div>
 
-              {/* Google Sheets Connection Box */}
-              <div className="mt-8 pt-5 border-t border-white/20">
-                <div className="flex items-center justify-between gap-2 text-xs text-white/90 mb-2.5">
-                  <span className="flex items-center gap-1.5 font-medium">
+              {/* Direct Google Sheets Connection Box (Zero Firebase) */}
+              <div className="mt-8 pt-5 border-t border-white/20 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-white/95">
+                  <span className="flex items-center gap-1.5 font-semibold">
                     <Database className="w-3.5 h-3.5" />
-                    ฐานข้อมูล Google Sheets
+                    Google Sheets ID: <span className="font-mono-num">{spreadsheetId.slice(0, 12)}...</span>
                   </span>
-                  <span>
-                    {isGoogleConnected ? 'เชื่อมต่อแล้ว' : 'ยังไม่เชื่อมต่อ'}
-                  </span>
+                  <a
+                    href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-white/90 hover:text-white underline flex items-center gap-1"
+                  >
+                    เปิดชีต
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
                 </div>
 
-                {!isGoogleConnected ? (
-                  <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 bg-white/15 rounded-xl px-3.5 py-2.5 text-xs">
+                  <span className="truncate text-white font-medium">
+                    {MODE_LABELS[connectionMode]}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={onRefreshData}
+                      className="p-1 rounded hover:bg-white/20 text-white transition-colors cursor-pointer"
+                      title="โหลดข้อมูลล่าสุด"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isLoadingData ? 'animate-spin' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenConnectModal}
+                      className="inline-flex items-center gap-1 underline text-white/95 hover:text-white cursor-pointer"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                      ตั้งค่าเชื่อมต่อ
+                    </button>
+                  </div>
+                </div>
+
+                {!isWritableConnected && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={onOpenConnectModal}
+                      className="h-10 px-3 rounded-xl bg-white text-[#0C7C82] hover:bg-slate-50 text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                    >
+                      <Database className="w-4 h-4" />
+                      <span>เชื่อมต่อตรง (Apps Script)</span>
+                    </button>
                     <GoogleSignInButton
                       onClick={onGoogleSignIn}
-                      label="เชื่อมต่อ Google Sheets"
-                      className="w-full"
+                      label="Google OAuth"
+                      className="w-full !h-10 !text-xs"
                     />
-                    <p className="text-[11px] text-white/80 leading-relaxed">
-                      กรุณาเข้าสู่ระบบ Google เพื่อเชื่อมต่อไฟล์ฐานข้อมูล Google Sheets ของโรงเรียนก่อนใช้งาน
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 bg-white/15 rounded-xl px-3.5 py-2.5 text-xs">
-                      <span className="truncate text-white font-medium">
-                        {googleUserEmail || 'Google Workspace'}
-                      </span>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={onRefreshData}
-                          className="p-1 rounded hover:bg-white/20 text-white transition-colors cursor-pointer"
-                          title="รีเฟรชข้อมูล"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${isLoadingData ? 'animate-spin' : ''}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={onGoogleSignIn}
-                          className="underline text-white/90 hover:text-white cursor-pointer"
-                        >
-                          เปลี่ยนบัญชี
-                        </button>
-                      </div>
-                    </div>
-                    {onConnectExistingSheet && (
-                      <button
-                        type="button"
-                        onClick={onConnectExistingSheet}
-                        className="text-[11px] text-white/85 hover:text-white underline cursor-pointer"
-                      >
-                        เชื่อมต่อไฟล์ Google Sheets เดิมด้วยลิงก์ / ID
-                      </button>
-                    )}
                   </div>
                 )}
               </div>
@@ -224,9 +235,11 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 </button>
               </form>
 
-              {!isGoogleConnected && (
-                <div className="mt-5 p-3.5 rounded-xl bg-[#FFCA28]/15 border border-[#FBC02D]/40 text-xs text-slate-700">
-                  หมายเหตุ: กรุณากดปุ่ม <strong>"เชื่อมต่อ Google Sheets"</strong> ด้านซ้ายก่อนเข้าสู่ระบบครูหรือผู้ดูแลระบบ
+              {!isWritableConnected && (
+                <div className="mt-5 p-3.5 rounded-xl bg-[#FFCA28]/15 border border-[#FBC02D]/40 text-xs text-slate-700 leading-relaxed">
+                  เชื่อมต่อโดยตรงกับ Google Sheets ID{' '}
+                  <strong className="font-mono-num">1GZ-FXepC4...</strong> โดยไม่ผ่าน Firebase — กดปุ่ม{' '}
+                  <strong>"เชื่อมต่อตรง (Apps Script)"</strong> หรือตั้งค่า Env บน Vercel เพื่อบันทึกข้อมูลได้ทันที
                 </div>
               )}
             </div>

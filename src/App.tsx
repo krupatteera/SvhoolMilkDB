@@ -11,7 +11,6 @@ import {
   Printer,
   BookOpenCheck,
 } from 'lucide-react';
-import { User } from 'firebase/auth';
 import {
   AcademicYear,
   AdminTab,
@@ -28,17 +27,20 @@ import {
 } from './types';
 import {
   googleSignIn,
-  initAuth,
   getAccessToken,
   clearAccessToken,
+  saveCustomGoogleClientId,
   GoogleAuthError,
 } from './services/googleAuth';
 import {
   AuthExpiredError,
+  DEFAULT_SPREADSHEET_ID,
+  DbConnectionContext,
+  DbConnectionMode,
   EMPTY_DATABASE,
+  checkServerApiStatus,
   extractSpreadsheetId,
-  findOrCreateSpreadsheet,
-  loadAllData,
+  loadDatabase,
   resetAllDatabase,
   saveAcademicYears,
   saveClassrooms,
@@ -48,9 +50,9 @@ import {
   saveSettings,
   saveStudents,
   saveTeachers,
+  tryPublicReadSpreadsheet,
 } from './services/sheetsDb';
 import {
-  confirmAction,
   confirmLogout,
   showError,
   showSuccess,
@@ -58,6 +60,7 @@ import {
 } from './utils/swal';
 import { LoginScreen } from './components/LoginScreen';
 import { AdminPinModal } from './components/admin/AdminPinModal';
+import { DirectSheetConnectModal } from './components/ui/DirectSheetConnectModal';
 import { AppShell, NavItem } from './components/layout/AppShell';
 import {
   DashboardSkeleton,
@@ -65,7 +68,7 @@ import {
   TableSkeleton,
 } from './components/ui/LoadingOverlay';
 
-// Lazy loaded views for code-splitting & lazy loading requirement
+// Lazy loaded views
 const AdminDashboard = lazy(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
@@ -108,13 +111,20 @@ const PrintReportsView = lazy(() =>
 );
 
 const SPREADSHEET_STORAGE_KEY = 'school_milk_spreadsheet_id';
+const GAS_URL_STORAGE_KEY = 'school_milk_gas_webapp_url';
 
 export default function App() {
-  const [googleUser, setGoogleUser] = useState<User | null>(null);
-  const [isGoogleConnected, setIsGoogleConnected] = useState(false);
   const [spreadsheetId, setSpreadsheetId] = useState<string>(
-    () => localStorage.getItem(SPREADSHEET_STORAGE_KEY) || ''
+    () => localStorage.getItem(SPREADSHEET_STORAGE_KEY) || DEFAULT_SPREADSHEET_ID
   );
+  const [gasUrl, setGasUrl] = useState<string>(
+    () =>
+      (import.meta.env.VITE_GAS_WEBAPP_URL as string | undefined) ||
+      localStorage.getItem(GAS_URL_STORAGE_KEY) ||
+      ''
+  );
+  const [connectionMode, setConnectionMode] = useState<DbConnectionMode>('disconnected');
+  const [connectModalOpen, setConnectModalOpen] = useState(false);
 
   const [db, setDb] = useState<AppDatabase>(EMPTY_DATABASE);
   const [isLoadingData, setIsLoadingData] = useState(false);
@@ -147,147 +157,187 @@ export default function App() {
     }
   }, [activeAcademicYear, db.academicYears, selectedAdminYearId]);
 
-  const isSyncingRef = useRef(false);
-
-  const syncFromGoogleSheets = useCallback(
-    async (token: string, preferredSheetId?: string) => {
-      if (isSyncingRef.current) return;
-      isSyncingRef.current = true;
-      setIsLoadingData(true);
-      setBusyMessage('กำลังโหลดข้อมูลจาก Google Sheets...');
-      try {
-        const storedId = preferredSheetId ?? localStorage.getItem(SPREADSHEET_STORAGE_KEY) ?? '';
-        const sheetInfo = await findOrCreateSpreadsheet(token, storedId || undefined);
-        localStorage.setItem(SPREADSHEET_STORAGE_KEY, sheetInfo.spreadsheetId);
-        setSpreadsheetId(sheetInfo.spreadsheetId);
-
-        const loaded = await loadAllData(token, sheetInfo.spreadsheetId);
-        setDb(loaded);
-      } catch (err) {
-        if (err instanceof AuthExpiredError) {
-          clearAccessToken();
-          setIsGoogleConnected(false);
-          await showWarning(
-            'เซสชัน Google หมดอายุ',
-            'กรุณากดเชื่อมต่อ Google Sheets ใหม่อีกครั้ง'
-          );
-        } else {
-          console.error(err);
-          await showError(
-            'โหลดข้อมูลไม่สำเร็จ',
-            err instanceof Error ? err.message : 'ไม่สามารถติดต่อ Google Sheets ได้'
-          );
-        }
-      } finally {
-        isSyncingRef.current = false;
-        setIsLoadingData(false);
-        setBusyMessage(null);
-      }
+  const buildContext = useCallback(
+    (override?: Partial<DbConnectionContext>): DbConnectionContext => {
+      return {
+        mode: override?.mode ?? connectionMode,
+        spreadsheetId: override?.spreadsheetId ?? spreadsheetId,
+        accessToken: override?.accessToken ?? getAccessToken(),
+        gasUrl: override?.gasUrl ?? gasUrl,
+      };
     },
-    []
+    [connectionMode, spreadsheetId, gasUrl]
   );
 
-  useEffect(() => {
-    const unsubscribe = initAuth(
-      (user, token) => {
-        setGoogleUser(user);
-        setIsGoogleConnected(true);
-        syncFromGoogleSheets(token);
-      },
-      () => {
-        setIsGoogleConnected(false);
-      }
-    );
-    return () => unsubscribe();
-  }, [syncFromGoogleSheets]);
+  const isSyncingRef = useRef(false);
 
-  const handleGoogleSignIn = async (): Promise<string | null> => {
-    setBusyMessage('กำลังเชื่อมต่อบัญชี Google...');
+  const loadWithContext = useCallback(async (ctx: DbConnectionContext) => {
+    if (isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    setIsLoadingData(true);
+    setBusyMessage('กำลังโหลดข้อมูลจาก Google Sheets...');
     try {
-      const result = await googleSignIn();
-      if (result) {
-        setGoogleUser(result.user);
-        setIsGoogleConnected(true);
-        await syncFromGoogleSheets(result.accessToken);
-        return result.accessToken;
-      }
-      return null;
+      const loaded = await loadDatabase(ctx);
+      setDb(loaded);
+      setConnectionMode(ctx.mode);
     } catch (err) {
+      if (err instanceof AuthExpiredError) {
+        clearAccessToken();
+        setConnectionMode('disconnected');
+        await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้ง');
+      } else {
+        console.error(err);
+        await showError(
+          'โหลดข้อมูลไม่สำเร็จ',
+          err instanceof Error ? err.message : 'ไม่สามารถติดต่อ Google Sheets ได้'
+        );
+      }
+    } finally {
+      isSyncingRef.current = false;
+      setIsLoadingData(false);
+      setBusyMessage(null);
+    }
+  }, []);
+
+  // Auto-connect on startup (NO Firebase):
+  // 1) Check Vercel /api/sheets (Service Account)
+  // 2) Else use saved / env Google Apps Script URL
+  // 3) Else try direct public GViz read on Spreadsheet ID 1GZ-FXepC4BKDHtuQs3zBCfquWgYR4mc39hIQPs3fnFw
+  useEffect(() => {
+    let cancelled = false;
+    const bootstrap = async () => {
+      setIsLoadingData(true);
+      try {
+        const apiStatus = await checkServerApiStatus();
+        if (!cancelled && apiStatus?.configured) {
+          const targetId = apiStatus.spreadsheetId || spreadsheetId;
+          setSpreadsheetId(targetId);
+          await loadWithContext({ mode: 'api', spreadsheetId: targetId });
+          return;
+        }
+
+        if (!cancelled && gasUrl) {
+          await loadWithContext({ mode: 'gas', spreadsheetId, gasUrl });
+          return;
+        }
+
+        const pubData = await tryPublicReadSpreadsheet(spreadsheetId);
+        if (!cancelled && pubData) {
+          setDb(pubData);
+          setConnectionMode('public-ro');
+        }
+      } finally {
+        if (!cancelled) setIsLoadingData(false);
+      }
+    };
+    bootstrap();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleConnectGas = async (sheetId: string, newGasUrl: string) => {
+    localStorage.setItem(SPREADSHEET_STORAGE_KEY, sheetId);
+    localStorage.setItem(GAS_URL_STORAGE_KEY, newGasUrl);
+    setSpreadsheetId(sheetId);
+    setGasUrl(newGasUrl);
+    await loadWithContext({ mode: 'gas', spreadsheetId: sheetId, gasUrl: newGasUrl });
+    await showSuccess('เชื่อมต่อ Google Sheets สำเร็จ');
+  };
+
+  const handleConnectOAuth = async (sheetId?: string, customClientId?: string) => {
+    const targetSheetId = sheetId || spreadsheetId;
+    if (customClientId !== undefined) {
+      saveCustomGoogleClientId(customClientId);
+    }
+    setBusyMessage('กำลังเชื่อมต่อ Google Sheets...');
+    try {
+      const { accessToken } = await googleSignIn(customClientId);
+      localStorage.setItem(SPREADSHEET_STORAGE_KEY, targetSheetId);
+      setSpreadsheetId(targetSheetId);
+      setBusyMessage(null);
+      await loadWithContext({
+        mode: 'oauth',
+        spreadsheetId: targetSheetId,
+        accessToken,
+      });
+      await showSuccess('เชื่อมต่อ Google Sheets สำเร็จ');
+    } catch (err) {
+      setBusyMessage(null);
       if (err instanceof GoogleAuthError && err.helpHtml) {
-        await Swal.fire({
-          icon: 'error',
-          title: 'เชื่อมต่อ Google ไม่สำเร็จ',
+        const res = await Swal.fire({
+          icon: 'warning',
+          title: 'เชื่อมต่อด้วย Google OAuth ไม่สำเร็จ',
           html: err.helpHtml,
-          confirmButtonText: 'รับทราบ',
+          showCancelButton: true,
+          confirmButtonText: 'เชื่อมต่อผ่าน Apps Script แทน',
+          cancelButtonText: 'ปิด',
           confirmButtonColor: '#0C7C82',
         });
+        if (res.isConfirmed) {
+          setConnectModalOpen(true);
+        }
       } else {
         await showError(
           'เชื่อมต่อ Google ไม่สำเร็จ',
           err instanceof Error ? err.message : 'กรุณาลองใหม่อีกครั้ง'
         );
       }
-      return null;
+    }
+  };
+
+  const ensureReadable = async (): Promise<boolean> => {
+    if (connectionMode !== 'disconnected') return true;
+    // Try public read once before asking user
+    setBusyMessage('กำลังตรวจสอบการเชื่อมต่อ Google Sheets...');
+    try {
+      const pub = await tryPublicReadSpreadsheet(spreadsheetId);
+      if (pub) {
+        setDb(pub);
+        setConnectionMode('public-ro');
+        return true;
+      }
     } finally {
       setBusyMessage(null);
     }
+    setConnectModalOpen(true);
+    return false;
   };
 
-  const handlePromptExistingSheet = async () => {
-    const token = getAccessToken();
-    if (!token) return;
-    const result = await Swal.fire({
-      title: 'เชื่อมต่อ Google Sheets เดิม',
-      input: 'text',
-      inputLabel: 'วางลิงก์ (URL) หรือ Spreadsheet ID ของโรงเรียน',
-      inputValue: spreadsheetId,
-      inputPlaceholder: 'https://docs.google.com/spreadsheets/d/...',
-      showCancelButton: true,
-      confirmButtonText: 'เชื่อมต่อ',
-      cancelButtonText: 'ยกเลิก',
-      confirmButtonColor: '#0C7C82',
-    });
-    if (result.isConfirmed && result.value) {
-      const extracted = extractSpreadsheetId(String(result.value));
-      if (extracted) {
-        localStorage.setItem(SPREADSHEET_STORAGE_KEY, extracted);
-        await syncFromGoogleSheets(token, extracted);
-        await showSuccess('เชื่อมต่อไฟล์ Google Sheets สำเร็จ');
-      }
+  const ensureWritable = async (): Promise<DbConnectionContext | null> => {
+    if (connectionMode === 'api' || connectionMode === 'gas') {
+      return buildContext();
     }
-  };
-
-  const ensureConnectedOrPrompt = async (): Promise<string | null> => {
-    const existing = getAccessToken();
-    if (existing) return existing;
-
-    const ok = await confirmAction(
-      'กรุณาเชื่อมต่อ Google Sheets',
-      'ระบบต้องใช้สิทธิ์ Google Sheets เพื่ออ่านและบันทึกข้อมูล ต้องการเชื่อมต่อบัญชี Google ตอนนี้หรือไม่?',
-      'เชื่อมต่อ Google Sheets'
+    if (connectionMode === 'oauth' && getAccessToken()) {
+      return buildContext();
+    }
+    await showWarning(
+      'ยังไม่ได้เชื่อมต่อสิทธิ์แก้ไข Google Sheets',
+      'กรุณาเชื่อมต่อผ่าน Google Apps Script Web App หรือ Google OAuth เพื่อบันทึกข้อมูล'
     );
-    if (!ok) return null;
-    return handleGoogleSignIn();
+    setConnectModalOpen(true);
+    return null;
   };
 
   const runDbTask = async (
     message: string,
-    task: (token: string, sheetId: string) => Promise<void>,
+    task: (ctx: DbConnectionContext) => Promise<void>,
     successTitle = 'บันทึกข้อมูลสำเร็จ'
   ) => {
-    const token = await ensureConnectedOrPrompt();
-    if (!token || !spreadsheetId) return;
+    const ctx = await ensureWritable();
+    if (!ctx) return;
 
     setBusyMessage(message);
     try {
-      await task(token, spreadsheetId);
+      await task(ctx);
       if (successTitle) {
         await showSuccess(successTitle);
       }
     } catch (err) {
       if (err instanceof AuthExpiredError) {
         clearAccessToken();
-        setIsGoogleConnected(false);
+        setConnectionMode('disconnected');
         await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้ง');
       } else {
         console.error(err);
@@ -303,8 +353,8 @@ export default function App() {
 
   // --- Auth Handlers ---
   const handleTeacherLogin = async (username: string, password: string) => {
-    const token = await ensureConnectedOrPrompt();
-    if (!token) return;
+    const ok = await ensureReadable();
+    if (!ok) return;
 
     const targetYearId = activeAcademicYear?.id || '';
     const candidateTeachers = targetYearId
@@ -331,8 +381,7 @@ export default function App() {
   };
 
   const handleOpenAdminModal = async () => {
-    const token = await ensureConnectedOrPrompt();
-    if (!token) return;
+    await ensureReadable();
     setAdminPinModalOpen(true);
   };
 
@@ -357,26 +406,30 @@ export default function App() {
 
   // --- Persistence Handlers ---
   const handleUpdateSettings = async (newSettings: SystemSettings) => {
-    await runDbTask('กำลังบันทึกการตั้งค่าระบบ...', async (token, sheetId) => {
-      await saveSettings(token, sheetId, newSettings);
+    await runDbTask('กำลังบันทึกการตั้งค่าระบบ...', async (ctx) => {
+      await saveSettings(ctx, newSettings);
       setDb((prev) => ({ ...prev, settings: newSettings }));
     });
   };
 
   const handleChangeSpreadsheet = async (newId: string) => {
-    const token = await ensureConnectedOrPrompt();
-    if (!token) return;
-    localStorage.setItem(SPREADSHEET_STORAGE_KEY, newId);
-    await syncFromGoogleSheets(token, newId);
-    await showSuccess('เชื่อมต่อไฟล์ Google Sheets สำเร็จ');
+    const extracted = extractSpreadsheetId(newId) || DEFAULT_SPREADSHEET_ID;
+    localStorage.setItem(SPREADSHEET_STORAGE_KEY, extracted);
+    setSpreadsheetId(extracted);
+    if (connectionMode === 'api' || connectionMode === 'gas' || connectionMode === 'oauth') {
+      await loadWithContext(buildContext({ spreadsheetId: extracted }));
+      await showSuccess('เชื่อมต่อไฟล์ Google Sheets สำเร็จ');
+    } else {
+      setConnectModalOpen(true);
+    }
   };
 
   const handleResetAllData = async () => {
     await runDbTask(
       'กำลังลบข้อมูลทั้งหมดใน Google Sheets...',
-      async (token, sheetId) => {
+      async (ctx) => {
         const pin = db.settings.adminPin || '000000';
-        await resetAllDatabase(token, sheetId, pin);
+        await resetAllDatabase(ctx, pin);
         setDb({
           ...EMPTY_DATABASE,
           settings: { ...EMPTY_DATABASE.settings, adminPin: pin },
@@ -388,13 +441,13 @@ export default function App() {
   };
 
   const handleSaveAcademicYears = async (years: AcademicYear[], newActiveId: string) => {
-    await runDbTask('กำลังบันทึกข้อมูลปีการศึกษา...', async (token, sheetId) => {
+    await runDbTask('กำลังบันทึกข้อมูลปีการศึกษา...', async (ctx) => {
       const nextSettings: SystemSettings = {
         ...db.settings,
         activeAcademicYearId: newActiveId,
       };
-      await saveAcademicYears(token, sheetId, years);
-      await saveSettings(token, sheetId, nextSettings);
+      await saveAcademicYears(ctx, years);
+      await saveSettings(ctx, nextSettings);
       setDb((prev) => ({
         ...prev,
         academicYears: years,
@@ -407,48 +460,47 @@ export default function App() {
   };
 
   const handleSaveGradeLevels = async (items: GradeLevel[]) => {
-    await runDbTask('กำลังบันทึกข้อมูลชั้นเรียน...', async (token, sheetId) => {
-      await saveGradeLevels(token, sheetId, items);
+    await runDbTask('กำลังบันทึกข้อมูลชั้นเรียน...', async (ctx) => {
+      await saveGradeLevels(ctx, items);
       setDb((prev) => ({ ...prev, gradeLevels: items }));
     });
   };
 
   const handleSaveClassrooms = async (items: Classroom[]) => {
-    await runDbTask('กำลังบันทึกข้อมูลห้องเรียน...', async (token, sheetId) => {
-      await saveClassrooms(token, sheetId, items);
+    await runDbTask('กำลังบันทึกข้อมูลห้องเรียน...', async (ctx) => {
+      await saveClassrooms(ctx, items);
       setDb((prev) => ({ ...prev, classrooms: items }));
     });
   };
 
   const handleSaveTeachers = async (items: Teacher[]) => {
-    await runDbTask('กำลังบันทึกข้อมูลครู...', async (token, sheetId) => {
-      await saveTeachers(token, sheetId, items);
+    await runDbTask('กำลังบันทึกข้อมูลครู...', async (ctx) => {
+      await saveTeachers(ctx, items);
       setDb((prev) => ({ ...prev, teachers: items }));
     });
   };
 
   const handleSaveHomeroomTeachers = async (items: HomeroomTeacher[]) => {
-    await runDbTask('กำลังบันทึกข้อมูลครูประจำชั้น...', async (token, sheetId) => {
-      await saveHomeroomTeachers(token, sheetId, items);
+    await runDbTask('กำลังบันทึกข้อมูลครูประจำชั้น...', async (ctx) => {
+      await saveHomeroomTeachers(ctx, items);
       setDb((prev) => ({ ...prev, homeroomTeachers: items }));
     });
   };
 
   const handleSaveStudents = async (items: Student[]) => {
-    await runDbTask('กำลังบันทึกข้อมูลนักเรียน...', async (token, sheetId) => {
-      await saveStudents(token, sheetId, items);
+    await runDbTask('กำลังบันทึกข้อมูลนักเรียน...', async (ctx) => {
+      await saveStudents(ctx, items);
       setDb((prev) => ({ ...prev, students: items }));
     });
   };
 
   const handleSaveMilkRecords = async (items: MilkRecord[]) => {
-    await runDbTask('กำลังบันทึกการดื่มนมลง Google Sheets...', async (token, sheetId) => {
-      await saveMilkRecords(token, sheetId, items);
+    await runDbTask('กำลังบันทึกการดื่มนมลง Google Sheets...', async (ctx) => {
+      await saveMilkRecords(ctx, items);
       setDb((prev) => ({ ...prev, milkRecords: items }));
     });
   };
 
-  // --- Navigation Definitions ---
   const adminNavItems: NavItem[] = [
     {
       id: 'dashboard',
@@ -524,24 +576,38 @@ export default function App() {
   const adminSelectedYear =
     db.academicYears.find((y) => y.id === selectedAdminYearId) || activeAcademicYear;
 
+  const handleRefresh = () => {
+    if (connectionMode === 'disconnected') {
+      ensureReadable();
+    } else {
+      loadWithContext(buildContext());
+    }
+  };
+
   return (
     <>
       <LoadingOverlay visible={Boolean(busyMessage)} message={busyMessage || ''} />
+
+      <DirectSheetConnectModal
+        open={connectModalOpen}
+        onClose={() => setConnectModalOpen(false)}
+        spreadsheetId={spreadsheetId}
+        gasUrl={gasUrl}
+        onConnectGas={handleConnectGas}
+        onConnectOAuth={handleConnectOAuth}
+      />
 
       {!session ? (
         <>
           <LoginScreen
             settings={db.settings}
-            isGoogleConnected={isGoogleConnected}
+            connectionMode={connectionMode}
+            spreadsheetId={spreadsheetId}
             isLoadingData={isLoadingData}
-            googleUserEmail={googleUser?.email}
             activeYearName={activeAcademicYear?.name}
-            onGoogleSignIn={handleGoogleSignIn}
-            onRefreshData={() => {
-              const t = getAccessToken();
-              if (t) syncFromGoogleSheets(t);
-            }}
-            onConnectExistingSheet={handlePromptExistingSheet}
+            onGoogleSignIn={() => handleConnectOAuth(spreadsheetId)}
+            onOpenConnectModal={() => setConnectModalOpen(true)}
+            onRefreshData={handleRefresh}
             onTeacherLogin={handleTeacherLogin}
             onOpenAdminModal={handleOpenAdminModal}
           />
@@ -554,7 +620,7 @@ export default function App() {
       ) : session.role === 'admin' ? (
         <AppShell
           roleLabel="ผู้ดูแลระบบ (Admin)"
-          userName={googleUser?.displayName || googleUser?.email || 'ผู้ดูแลระบบ'}
+          userName="ผู้ดูแลระบบ"
           settings={db.settings}
           navItems={adminNavItems}
           mobileShortcutIds={['dashboard', 'classes', 'teachers', 'students', 'reports']}
@@ -564,10 +630,7 @@ export default function App() {
           selectedAcademicYearId={adminSelectedYear?.id || ''}
           onSelectAcademicYear={setSelectedAdminYearId}
           canSwitchAcademicYear={true}
-          onRefresh={() => {
-            const t = getAccessToken();
-            if (t) syncFromGoogleSheets(t);
-          }}
+          onRefresh={handleRefresh}
           isRefreshing={isLoadingData}
           onLogout={handleLogout}
         >
@@ -649,10 +712,7 @@ export default function App() {
           academicYears={db.academicYears}
           selectedAcademicYearId={activeAcademicYear?.id || ''}
           canSwitchAcademicYear={false}
-          onRefresh={() => {
-            const t = getAccessToken();
-            if (t) syncFromGoogleSheets(t);
-          }}
+          onRefresh={handleRefresh}
           isRefreshing={isLoadingData}
           onLogout={handleLogout}
         >

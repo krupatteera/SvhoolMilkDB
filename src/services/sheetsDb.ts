@@ -11,8 +11,17 @@ import {
   Teacher,
 } from '../types';
 
+export const DEFAULT_SPREADSHEET_ID = '1GZ-FXepC4BKDHtuQs3zBCfquWgYR4mc39hIQPs3fnFw';
 const SHEETS_API = 'https://sheets.googleapis.com/v4/spreadsheets';
-export const DEFAULT_SPREADSHEET_TITLE = 'SchoolMilkDB';
+
+export type DbConnectionMode = 'api' | 'gas' | 'oauth' | 'public-ro' | 'disconnected';
+
+export interface DbConnectionContext {
+  mode: DbConnectionMode;
+  spreadsheetId: string;
+  accessToken?: string | null;
+  gasUrl?: string;
+}
 
 export const SHEET_SCHEMAS: Record<string, string[]> = {
   Settings: ['key', 'value'],
@@ -70,167 +79,12 @@ export function extractSpreadsheetId(input: string): string {
   return trimmed;
 }
 
-async function apiFetch(url: string, accessToken: string, options: RequestInit = {}) {
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-  });
-
-  if (res.status === 401) {
-    throw new AuthExpiredError();
-  }
-
-  if (!res.ok) {
-    let errMsg = `Google API Error (${res.status})`;
-    try {
-      const errBody = await res.json();
-      if (errBody?.error?.message) {
-        errMsg = errBody.error.message;
-      }
-    } catch {
-      // ignore json parse error
-    }
-    throw new Error(errMsg);
-  }
-
-  return res.json();
-}
-
-async function ensureSheetStructure(accessToken: string, spreadsheetId: string) {
-  const meta = await apiFetch(
-    `${SHEETS_API}/${spreadsheetId}?fields=spreadsheetId,properties.title,sheets.properties`,
-    accessToken
-  );
-
-  const existingTitles = new Set<string>(
-    (meta.sheets || []).map((s: { properties?: { title?: string } }) => s.properties?.title || '')
-  );
-
-  const missingTabs = Object.keys(SHEET_SCHEMAS).filter((name) => !existingTitles.has(name));
-
-  if (missingTabs.length > 0) {
-    await apiFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, accessToken, {
-      method: 'POST',
-      body: JSON.stringify({
-        requests: missingTabs.map((title) => ({
-          addSheet: { properties: { title } },
-        })),
-      }),
-    });
-
-    await apiFetch(`${SHEETS_API}/${spreadsheetId}/values:batchUpdate`, accessToken, {
-      method: 'POST',
-      body: JSON.stringify({
-        valueInputOption: 'RAW',
-        data: missingTabs.map((title) => ({
-          range: `${title}!A1`,
-          values: [
-            SHEET_SCHEMAS[title],
-            ...(title === 'Settings'
-              ? [
-                  ['schoolName', ''],
-                  ['affiliation', ''],
-                  ['logoUrl', ''],
-                  ['adminPin', '000000'],
-                  ['activeAcademicYearId', ''],
-                ]
-              : []),
-          ],
-        })),
-      }),
-    });
-  }
-
-  return {
-    spreadsheetId: meta.spreadsheetId as string,
-    title: (meta.properties?.title as string) || DEFAULT_SPREADSHEET_TITLE,
-  };
-}
-
-export async function findOrCreateSpreadsheet(
-  accessToken: string,
-  preferredSpreadsheetId?: string
-): Promise<{ spreadsheetId: string; title: string; isNew: boolean }> {
-  if (preferredSpreadsheetId) {
-    try {
-      const info = await ensureSheetStructure(accessToken, preferredSpreadsheetId);
-      return { ...info, isNew: false };
-    } catch (err) {
-      if (err instanceof AuthExpiredError) throw err;
-      // Fallback to creating a new spreadsheet if preferred ID is inaccessible
-    }
-  }
-
-  // Create new spreadsheet with all required tabs using Google Sheets API only
-  const tabNames = Object.keys(SHEET_SCHEMAS);
-  const created = await apiFetch(SHEETS_API, accessToken, {
-    method: 'POST',
-    body: JSON.stringify({
-      properties: { title: DEFAULT_SPREADSHEET_TITLE },
-      sheets: tabNames.map((title) => ({ properties: { title } })),
-    }),
-  });
-
-  const newId = created.spreadsheetId as string;
-
-  // Populate headers and default settings (no sample data)
-  await apiFetch(`${SHEETS_API}/${newId}/values:batchUpdate`, accessToken, {
-    method: 'POST',
-    body: JSON.stringify({
-      valueInputOption: 'RAW',
-      data: tabNames.map((title) => ({
-        range: `${title}!A1`,
-        values: [
-          SHEET_SCHEMAS[title],
-          ...(title === 'Settings'
-            ? [
-                ['schoolName', ''],
-                ['affiliation', ''],
-                ['logoUrl', ''],
-                ['adminPin', '000000'],
-                ['activeAcademicYearId', ''],
-              ]
-            : []),
-        ],
-      })),
-    }),
-  });
-
-  return { spreadsheetId: newId, title: DEFAULT_SPREADSHEET_TITLE, isNew: true };
-}
-
-export async function loadAllData(
-  accessToken: string,
-  spreadsheetId: string
-): Promise<AppDatabase> {
-  const ranges = [
-    'Settings!A1:B100',
-    'AcademicYears!A1:G500',
-    'GradeLevels!A1:D2000',
-    'Classrooms!A1:E5000',
-    'Teachers!A1:F5000',
-    'HomeroomTeachers!A1:D5000',
-    'Students!A1:E30000',
-    'MilkRecords!A1:I100000',
-  ];
-  const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
-  const res = await apiFetch(`${SHEETS_API}/${spreadsheetId}/values:batchGet?${query}`, accessToken);
-  const valueRanges = (res.valueRanges || []) as Array<{ values?: string[][] }>;
-
-  const getRows = (idx: number): string[][] => {
-    const vals = valueRanges[idx]?.values || [];
-    return vals.length > 1 ? vals.slice(1) : [];
-  };
-
-  // 0: Settings
+function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabase {
   const settingsMap = new Map<string, string>();
-  getRows(0).forEach((row) => {
+  (rowsMap.Settings || []).forEach((row) => {
     if (row[0]) settingsMap.set(String(row[0]), String(row[1] ?? ''));
   });
+
   const settings: SystemSettings = {
     schoolName: settingsMap.get('schoolName') || '',
     affiliation: settingsMap.get('affiliation') || '',
@@ -239,8 +93,7 @@ export async function loadAllData(
     activeAcademicYearId: settingsMap.get('activeAcademicYearId') || '',
   };
 
-  // 1: AcademicYears
-  const academicYears: AcademicYear[] = getRows(1)
+  const academicYears: AcademicYear[] = (rowsMap.AcademicYears || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -252,8 +105,7 @@ export async function loadAllData(
       isActive: String(r[6]).toLowerCase() === 'true' || r[0] === settings.activeAcademicYearId,
     }));
 
-  // 2: GradeLevels
-  const gradeLevels: GradeLevel[] = getRows(2)
+  const gradeLevels: GradeLevel[] = (rowsMap.GradeLevels || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -262,8 +114,7 @@ export async function loadAllData(
       sortOrder: Number(r[3]) || 0,
     }));
 
-  // 3: Classrooms
-  const classrooms: Classroom[] = getRows(3)
+  const classrooms: Classroom[] = (rowsMap.Classrooms || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -273,8 +124,7 @@ export async function loadAllData(
       displayName: String(r[4] || ''),
     }));
 
-  // 4: Teachers
-  const teachers: Teacher[] = getRows(4)
+  const teachers: Teacher[] = (rowsMap.Teachers || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -285,8 +135,7 @@ export async function loadAllData(
       password: String(r[5] || ''),
     }));
 
-  // 5: HomeroomTeachers
-  const homeroomTeachers: HomeroomTeacher[] = getRows(5)
+  const homeroomTeachers: HomeroomTeacher[] = (rowsMap.HomeroomTeachers || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -295,8 +144,7 @@ export async function loadAllData(
       teacherId: String(r[3] || ''),
     }));
 
-  // 6: Students
-  const students: Student[] = getRows(6)
+  const students: Student[] = (rowsMap.Students || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -306,8 +154,7 @@ export async function loadAllData(
       classroomId: String(r[4] || ''),
     }));
 
-  // 7: MilkRecords
-  const milkRecords: MilkRecord[] = getRows(7)
+  const milkRecords: MilkRecord[] = (rowsMap.MilkRecords || [])
     .filter((r) => r[0])
     .map((r) => ({
       id: String(r[0]),
@@ -333,39 +180,354 @@ export async function loadAllData(
   };
 }
 
-async function replaceSheetValues(
-  accessToken: string,
-  spreadsheetId: string,
-  sheetName: string,
-  rows: (string | number | boolean)[][]
-) {
-  const headers = SHEET_SCHEMAS[sheetName];
-  const allRows = [headers, ...rows.map((r) => r.map((cell) => String(cell ?? '')))];
-
-  await apiFetch(`${SHEETS_API}/${spreadsheetId}/values/${sheetName}!A:Z:clear`, accessToken, {
-    method: 'POST',
-    body: JSON.stringify({}),
+// --- Direct HTTP helpers for Google Sheets API (OAuth) ---
+async function oauthFetch(url: string, accessToken: string, options: RequestInit = {}) {
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
   });
 
-  await apiFetch(
-    `${SHEETS_API}/${spreadsheetId}/values/${sheetName}!A1?valueInputOption=RAW`,
-    accessToken,
-    {
-      method: 'PUT',
-      body: JSON.stringify({
-        range: `${sheetName}!A1`,
-        values: allRows,
-      }),
+  if (res.status === 401) {
+    throw new AuthExpiredError();
+  }
+
+  if (!res.ok) {
+    let errMsg = `Google Sheets API Error (${res.status})`;
+    try {
+      const errBody = await res.json();
+      if (errBody?.error?.message) errMsg = errBody.error.message;
+    } catch {
+      // ignore
     }
+    throw new Error(errMsg);
+  }
+
+  return res.json();
+}
+
+async function ensureSheetStructureOAuth(accessToken: string, spreadsheetId: string) {
+  const meta = await oauthFetch(
+    `${SHEETS_API}/${spreadsheetId}?fields=spreadsheetId,properties.title,sheets.properties`,
+    accessToken
+  );
+
+  const existingTitles = new Set<string>(
+    (meta.sheets || []).map((s: { properties?: { title?: string } }) => s.properties?.title || '')
+  );
+
+  const missingTabs = Object.keys(SHEET_SCHEMAS).filter((name) => !existingTitles.has(name));
+
+  if (missingTabs.length > 0) {
+    await oauthFetch(`${SHEETS_API}/${spreadsheetId}:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        requests: missingTabs.map((title) => ({
+          addSheet: { properties: { title } },
+        })),
+      }),
+    });
+
+    await oauthFetch(`${SHEETS_API}/${spreadsheetId}/values:batchUpdate`, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: missingTabs.map((title) => ({
+          range: `${title}!A1`,
+          values: [
+            SHEET_SCHEMAS[title],
+            ...(title === 'Settings'
+              ? [
+                  ['schoolName', ''],
+                  ['affiliation', ''],
+                  ['logoUrl', ''],
+                  ['adminPin', '000000'],
+                  ['activeAcademicYearId', ''],
+                ]
+              : []),
+          ],
+        })),
+      }),
+    });
+  }
+}
+
+// --- Vercel /api/sheets backend helpers ---
+export async function checkServerApiStatus(): Promise<{
+  configured: boolean;
+  spreadsheetId: string;
+} | null> {
+  try {
+    const res = await fetch('/api/sheets?action=status');
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) return null;
+    return (await res.json()) as { configured: boolean; spreadsheetId: string };
+  } catch {
+    return null;
+  }
+}
+
+async function ensureSheetStructureServerApi(spreadsheetId: string) {
+  const metaRes = await fetch(
+    `/api/sheets?action=meta&spreadsheetId=${encodeURIComponent(spreadsheetId)}`
+  );
+  if (!metaRes.ok) {
+    const err = await metaRes.json().catch(() => ({}));
+    throw new Error(err?.error?.message || err?.error || 'ไม่สามารถเข้าถึง Google Sheets ผ่านเซิร์ฟเวอร์ได้');
+  }
+  const meta = (await metaRes.json()) as {
+    sheets?: Array<{ properties?: { title?: string } }>;
+  };
+
+  const existingTitles = new Set<string>(
+    (meta.sheets || []).map((s) => s.properties?.title || '')
+  );
+  const missingTabs = Object.keys(SHEET_SCHEMAS).filter((name) => !existingTitles.has(name));
+
+  if (missingTabs.length > 0) {
+    await fetch('/api/sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'batchUpdateStructure',
+        spreadsheetId,
+        requests: missingTabs.map((title) => ({ addSheet: { properties: { title } } })),
+      }),
+    });
+
+    await fetch('/api/sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'batchUpdateValues',
+        spreadsheetId,
+        data: missingTabs.map((title) => ({
+          range: `${title}!A1`,
+          values: [
+            SHEET_SCHEMAS[title],
+            ...(title === 'Settings'
+              ? [
+                  ['schoolName', ''],
+                  ['affiliation', ''],
+                  ['logoUrl', ''],
+                  ['adminPin', '000000'],
+                  ['activeAcademicYearId', ''],
+                ]
+              : []),
+          ],
+        })),
+      }),
+    });
+  }
+}
+
+// --- Public Read-Only GViz fallback (no Firebase, no OAuth needed if sheet is shared as Viewer) ---
+async function readGvizTab(spreadsheetId: string, sheetName: string): Promise<string[][]> {
+  const url = `https://docs.google.com/spreadsheets/d/${spreadsheetId}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(
+    sheetName
+  )}`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`GViz HTTP ${res.status}`);
+  const text = await res.text();
+  const match = text.match(/setResponse\(([\s\S]*)\);?\s*$/);
+  if (!match) throw new Error('Sheet is not publicly readable');
+  const parsed = JSON.parse(match[1]) as {
+    status?: string;
+    table?: {
+      rows?: Array<{ c?: Array<{ v?: unknown; f?: string } | null> }>;
+    };
+  };
+  if (parsed.status === 'error') {
+    throw new Error(`Tab ${sheetName} not found`);
+  }
+  const rows = parsed.table?.rows || [];
+  return rows.map((r) =>
+    (r.c || []).map((cell) => {
+      if (!cell || cell.v === null || cell.v === undefined) return '';
+      return String(cell.v);
+    })
   );
 }
 
-export async function saveSettings(
-  accessToken: string,
-  spreadsheetId: string,
-  settings: SystemSettings
+export async function tryPublicReadSpreadsheet(spreadsheetId: string): Promise<AppDatabase | null> {
+  try {
+    const tabNames = Object.keys(SHEET_SCHEMAS);
+    const results = await Promise.all(
+      tabNames.map(async (name) => {
+        try {
+          const rows = await readGvizTab(spreadsheetId, name);
+          return [name, rows] as const;
+        } catch {
+          return [name, [] as string[][]] as const;
+        }
+      })
+    );
+    const rowsMap: Record<string, string[][]> = {};
+    let hasAnyRow = false;
+    results.forEach(([name, rows]) => {
+      rowsMap[name] = rows;
+      if (rows.length > 0) hasAnyRow = true;
+    });
+    if (!hasAnyRow) return null;
+    return parseRowsMapToDatabase(rowsMap);
+  } catch {
+    return null;
+  }
+}
+
+// --- Unified Load & Save ---
+export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabase> {
+  const tabNames = Object.keys(SHEET_SCHEMAS);
+
+  if (ctx.mode === 'gas' && ctx.gasUrl) {
+    const sep = ctx.gasUrl.includes('?') ? '&' : '?';
+    const res = await fetch(`${ctx.gasUrl}${sep}action=loadAll&t=${Date.now()}`);
+    if (!res.ok) throw new Error(`Apps Script HTTP ${res.status}`);
+    const json = (await res.json()) as {
+      ok: boolean;
+      data?: Record<string, string[][]>;
+      error?: string;
+    };
+    if (!json.ok || !json.data) {
+      throw new Error(json.error || 'ไม่สามารถอ่านข้อมูลจาก Google Apps Script ได้');
+    }
+    return parseRowsMapToDatabase(json.data);
+  }
+
+  if (ctx.mode === 'api') {
+    await ensureSheetStructureServerApi(ctx.spreadsheetId);
+    const ranges = [
+      'Settings!A1:B100',
+      'AcademicYears!A1:G500',
+      'GradeLevels!A1:D2000',
+      'Classrooms!A1:E5000',
+      'Teachers!A1:F5000',
+      'HomeroomTeachers!A1:D5000',
+      'Students!A1:E30000',
+      'MilkRecords!A1:I100000',
+    ];
+    const qs = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
+    const res = await fetch(
+      `/api/sheets?action=batchGet&spreadsheetId=${encodeURIComponent(ctx.spreadsheetId)}&${qs}`
+    );
+    if (!res.ok) throw new Error('ไม่สามารถโหลดข้อมูลผ่าน API ได้');
+    const json = (await res.json()) as { valueRanges?: Array<{ values?: string[][] }> };
+    const rowsMap: Record<string, string[][]> = {};
+    tabNames.forEach((name, idx) => {
+      const vals = json.valueRanges?.[idx]?.values || [];
+      rowsMap[name] = vals.length > 1 ? vals.slice(1) : [];
+    });
+    return parseRowsMapToDatabase(rowsMap);
+  }
+
+  if (ctx.mode === 'oauth' && ctx.accessToken) {
+    await ensureSheetStructureOAuth(ctx.accessToken, ctx.spreadsheetId);
+    const ranges = [
+      'Settings!A1:B100',
+      'AcademicYears!A1:G500',
+      'GradeLevels!A1:D2000',
+      'Classrooms!A1:E5000',
+      'Teachers!A1:F5000',
+      'HomeroomTeachers!A1:D5000',
+      'Students!A1:E30000',
+      'MilkRecords!A1:I100000',
+    ];
+    const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
+    const res = await oauthFetch(
+      `${SHEETS_API}/${ctx.spreadsheetId}/values:batchGet?${query}`,
+      ctx.accessToken
+    );
+    const valueRanges = (res.valueRanges || []) as Array<{ values?: string[][] }>;
+    const rowsMap: Record<string, string[][]> = {};
+    tabNames.forEach((name, idx) => {
+      const vals = valueRanges[idx]?.values || [];
+      rowsMap[name] = vals.length > 1 ? vals.slice(1) : [];
+    });
+    return parseRowsMapToDatabase(rowsMap);
+  }
+
+  if (ctx.mode === 'public-ro') {
+    const pub = await tryPublicReadSpreadsheet(ctx.spreadsheetId);
+    return pub || EMPTY_DATABASE;
+  }
+
+  return EMPTY_DATABASE;
+}
+
+async function replaceSheetValues(
+  ctx: DbConnectionContext,
+  sheetName: string,
+  rows: (string | number | boolean)[][]
 ) {
-  await replaceSheetValues(accessToken, spreadsheetId, 'Settings', [
+  const stringRows = rows.map((r) => r.map((cell) => String(cell ?? '')));
+  const headers = SHEET_SCHEMAS[sheetName];
+  const allRows = [headers, ...stringRows];
+
+  if (ctx.mode === 'gas' && ctx.gasUrl) {
+    const res = await fetch(ctx.gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'replaceSheet',
+        sheetName,
+        rows: stringRows,
+      }),
+    });
+    if (!res.ok) throw new Error(`Apps Script HTTP ${res.status}`);
+    const json = (await res.json()) as { ok: boolean; error?: string };
+    if (!json.ok) {
+      throw new Error(json.error || 'บันทึกข้อมูลผ่าน Google Apps Script ไม่สำเร็จ');
+    }
+    return;
+  }
+
+  if (ctx.mode === 'api') {
+    const res = await fetch('/api/sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'replaceSheet',
+        spreadsheetId: ctx.spreadsheetId,
+        sheetName,
+        values: allRows,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.error?.message || err?.error || 'บันทึกข้อมูลไม่สำเร็จ');
+    }
+    return;
+  }
+
+  if (ctx.mode === 'oauth' && ctx.accessToken) {
+    await oauthFetch(`${SHEETS_API}/${ctx.spreadsheetId}/values/${sheetName}!A:Z:clear`, ctx.accessToken, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+
+    await oauthFetch(
+      `${SHEETS_API}/${ctx.spreadsheetId}/values/${sheetName}!A1?valueInputOption=RAW`,
+      ctx.accessToken,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          range: `${sheetName}!A1`,
+          values: allRows,
+        }),
+      }
+    );
+    return;
+  }
+
+  throw new Error('ยังไม่ได้เชื่อมต่อสิทธิ์การเขียนข้อมูลไปยัง Google Sheets');
+}
+
+export async function saveSettings(ctx: DbConnectionContext, settings: SystemSettings) {
+  await replaceSheetValues(ctx, 'Settings', [
     ['schoolName', settings.schoolName],
     ['affiliation', settings.affiliation],
     ['logoUrl', settings.logoUrl],
@@ -374,14 +536,9 @@ export async function saveSettings(
   ]);
 }
 
-export async function saveAcademicYears(
-  accessToken: string,
-  spreadsheetId: string,
-  items: AcademicYear[]
-) {
+export async function saveAcademicYears(ctx: DbConnectionContext, items: AcademicYear[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'AcademicYears',
     items.map((a) => [
       a.id,
@@ -395,79 +552,49 @@ export async function saveAcademicYears(
   );
 }
 
-export async function saveGradeLevels(
-  accessToken: string,
-  spreadsheetId: string,
-  items: GradeLevel[]
-) {
+export async function saveGradeLevels(ctx: DbConnectionContext, items: GradeLevel[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'GradeLevels',
     items.map((g) => [g.id, g.academicYearId, g.name, g.sortOrder])
   );
 }
 
-export async function saveClassrooms(
-  accessToken: string,
-  spreadsheetId: string,
-  items: Classroom[]
-) {
+export async function saveClassrooms(ctx: DbConnectionContext, items: Classroom[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'Classrooms',
     items.map((c) => [c.id, c.academicYearId, c.gradeLevelId, c.roomNumber, c.displayName])
   );
 }
 
-export async function saveTeachers(
-  accessToken: string,
-  spreadsheetId: string,
-  items: Teacher[]
-) {
+export async function saveTeachers(ctx: DbConnectionContext, items: Teacher[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'Teachers',
     items.map((t) => [t.id, t.academicYearId, t.orderNo, t.fullName, t.username, t.password])
   );
 }
 
-export async function saveHomeroomTeachers(
-  accessToken: string,
-  spreadsheetId: string,
-  items: HomeroomTeacher[]
-) {
+export async function saveHomeroomTeachers(ctx: DbConnectionContext, items: HomeroomTeacher[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'HomeroomTeachers',
     items.map((h) => [h.id, h.academicYearId, h.classroomId, h.teacherId])
   );
 }
 
-export async function saveStudents(
-  accessToken: string,
-  spreadsheetId: string,
-  items: Student[]
-) {
+export async function saveStudents(ctx: DbConnectionContext, items: Student[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'Students',
     items.map((s) => [s.id, s.academicYearId, s.orderNo, s.fullName, s.classroomId])
   );
 }
 
-export async function saveMilkRecords(
-  accessToken: string,
-  spreadsheetId: string,
-  items: MilkRecord[]
-) {
+export async function saveMilkRecords(ctx: DbConnectionContext, items: MilkRecord[]) {
   await replaceSheetValues(
-    accessToken,
-    spreadsheetId,
+    ctx,
     'MilkRecords',
     items.map((m) => [
       m.id,
@@ -483,11 +610,22 @@ export async function saveMilkRecords(
   );
 }
 
-export async function resetAllDatabase(
-  accessToken: string,
-  spreadsheetId: string,
-  keepAdminPin: string
-) {
+export async function resetAllDatabase(ctx: DbConnectionContext, keepAdminPin: string) {
+  if (ctx.mode === 'gas' && ctx.gasUrl) {
+    const res = await fetch(ctx.gasUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        action: 'resetAll',
+        keepAdminPin: keepAdminPin || '000000',
+      }),
+    });
+    if (!res.ok) throw new Error(`Apps Script HTTP ${res.status}`);
+    const json = (await res.json()) as { ok: boolean; error?: string };
+    if (!json.ok) throw new Error(json.error || 'ล้างข้อมูลไม่สำเร็จ');
+    return;
+  }
+
   const tabsToClear = [
     'AcademicYears',
     'GradeLevels',
@@ -498,36 +636,64 @@ export async function resetAllDatabase(
     'MilkRecords',
   ];
 
-  await apiFetch(`${SHEETS_API}/${spreadsheetId}/values:batchClear`, accessToken, {
-    method: 'POST',
-    body: JSON.stringify({
-      ranges: ['Settings!A:Z', ...tabsToClear.map((t) => `${t}!A:Z`)],
-    }),
-  });
-
-  await apiFetch(`${SHEETS_API}/${spreadsheetId}/values:batchUpdate`, accessToken, {
-    method: 'POST',
-    body: JSON.stringify({
-      valueInputOption: 'RAW',
-      data: [
-        {
-          range: 'Settings!A1',
-          values: [
-            SHEET_SCHEMAS.Settings,
-            ['schoolName', ''],
-            ['affiliation', ''],
-            ['logoUrl', ''],
-            ['adminPin', keepAdminPin || '000000'],
-            ['activeAcademicYearId', ''],
-          ],
-        },
-        ...tabsToClear.map((t) => ({
-          range: `${t}!A1`,
-          values: [SHEET_SCHEMAS[t]],
-        })),
+  const batchData = [
+    {
+      range: 'Settings!A1',
+      values: [
+        SHEET_SCHEMAS.Settings,
+        ['schoolName', ''],
+        ['affiliation', ''],
+        ['logoUrl', ''],
+        ['adminPin', keepAdminPin || '000000'],
+        ['activeAcademicYearId', ''],
       ],
-    }),
-  });
+    },
+    ...tabsToClear.map((t) => ({
+      range: `${t}!A1`,
+      values: [SHEET_SCHEMAS[t]],
+    })),
+  ];
+
+  if (ctx.mode === 'api') {
+    await fetch('/api/sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'batchClear',
+        spreadsheetId: ctx.spreadsheetId,
+        ranges: ['Settings!A:Z', ...tabsToClear.map((t) => `${t}!A:Z`)],
+      }),
+    });
+    await fetch('/api/sheets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'batchUpdateValues',
+        spreadsheetId: ctx.spreadsheetId,
+        data: batchData,
+      }),
+    });
+    return;
+  }
+
+  if (ctx.mode === 'oauth' && ctx.accessToken) {
+    await oauthFetch(`${SHEETS_API}/${ctx.spreadsheetId}/values:batchClear`, ctx.accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        ranges: ['Settings!A:Z', ...tabsToClear.map((t) => `${t}!A:Z`)],
+      }),
+    });
+    await oauthFetch(`${SHEETS_API}/${ctx.spreadsheetId}/values:batchUpdate`, ctx.accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        valueInputOption: 'RAW',
+        data: batchData,
+      }),
+    });
+    return;
+  }
+
+  throw new Error('ยังไม่ได้เชื่อมต่อสิทธิ์การแก้ไข Google Sheets');
 }
 
 export function generateId(prefix = 'id'): string {
