@@ -47,6 +47,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
 }) => {
   const [schoolName, setSchoolName] = useState(settings.schoolName);
   const [affiliation, setAffiliation] = useState(settings.affiliation);
+  const [directorName, setDirectorName] = useState(settings.directorName || '');
   const [logoUrl, setLogoUrl] = useState(settings.logoUrl);
   const [previewError, setPreviewError] = useState(false);
 
@@ -60,6 +61,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   useEffect(() => {
     setSchoolName(settings.schoolName);
     setAffiliation(settings.affiliation);
+    setDirectorName(settings.directorName || '');
     setLogoUrl(settings.logoUrl);
     setPreviewError(false);
   }, [settings]);
@@ -75,7 +77,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
     e.preventDefault();
     const ok = await confirmAction(
       'บันทึกการตั้งค่าระบบ?',
-      'ระบบจะอัปเดตชื่อโรงเรียน ชื่อสังกัด และโลโก้ลงในฐานข้อมูล Google Sheets'
+      'ระบบจะอัปเดตชื่อโรงเรียน ชื่อสังกัด ชื่อผู้อำนวยการสถานศึกษา และโลโก้ลงในฐานข้อมูล Google Sheets'
     );
     if (!ok) return;
 
@@ -83,6 +85,7 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
       ...settings,
       schoolName: schoolName.trim(),
       affiliation: affiliation.trim(),
+      directorName: directorName.trim(),
       logoUrl: logoUrl.trim(),
     });
   };
@@ -288,6 +291,19 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
                 value={affiliation}
                 onChange={(e) => setAffiliation(e.target.value)}
                 placeholder="เช่น สำนักงานเขตพื้นที่การศึกษาประถมศึกษาอุดรธานี เขต 1"
+                className="w-full h-10 px-3.5 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-[#0C7C82] focus:ring-2 focus:ring-[#35B4B0]/25"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                ชื่อผู้อำนวยการสถานศึกษา
+              </label>
+              <input
+                type="text"
+                value={directorName}
+                onChange={(e) => setDirectorName(e.target.value)}
+                placeholder="เช่น นายสมชาย ใจดี (แสดงท้ายรายงาน PDF)"
                 className="w-full h-10 px-3.5 bg-white border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-[#0C7C82] focus:ring-2 focus:ring-[#35B4B0]/25"
               />
             </div>

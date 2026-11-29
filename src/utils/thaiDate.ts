@@ -124,20 +124,105 @@ export function getHolidayInfo(
   return { isHoliday: false, isWeekend: false, reason: '' };
 }
 
+export function isDateInAcademicYear(
+  isoDate: string,
+  academicYear?: {
+    name?: string;
+    term1Start?: string;
+    term1End?: string;
+    term2Start?: string;
+    term2End?: string;
+  }
+): { valid: boolean; termLabel: string; reason: string } {
+  if (!academicYear) {
+    return {
+      valid: false,
+      termLabel: '',
+      reason: 'ยังไม่ได้กำหนดปีการศึกษาปัจจุบัน',
+    };
+  }
+
+  const { term1Start, term1End, term2Start, term2End, name } = academicYear;
+  const hasTerm1 = Boolean(term1Start || term1End);
+  const hasTerm2 = Boolean(term2Start || term2End);
+
+  if (!hasTerm1 && !hasTerm2) {
+    return {
+      valid: false,
+      termLabel: '',
+      reason: `ปีการศึกษา ${name || ''} ยังไม่ได้กำหนดวันเริ่มต้น-สิ้นสุดภาคเรียนที่ 1 และ 2`,
+    };
+  }
+
+  const inRange = (date: string, start?: string, end?: string) => {
+    if (!start && !end) return false;
+    if (start && date < start) return false;
+    if (end && date > end) return false;
+    return true;
+  };
+
+  if (inRange(isoDate, term1Start, term1End)) {
+    return { valid: true, termLabel: 'ภาคเรียนที่ 1', reason: '' };
+  }
+  if (inRange(isoDate, term2Start, term2End)) {
+    return { valid: true, termLabel: 'ภาคเรียนที่ 2', reason: '' };
+  }
+
+  return {
+    valid: false,
+    termLabel: '',
+    reason: `วันที่เลือกอยู่นอกช่วงภาคเรียนที่ 1 และ 2 ของปีการศึกษา ${name || ''}`,
+  };
+}
+
 export function getNearestSchoolDay(
   startIso: string,
-  holidays: Array<{ date: string; name: string }>
+  holidays: Array<{ date: string; name: string }>,
+  academicYear?: {
+    name?: string;
+    term1Start?: string;
+    term1End?: string;
+    term2Start?: string;
+    term2End?: string;
+  }
 ): string {
   if (!startIso || !/^\d{4}-\d{2}-\d{2}$/.test(startIso)) return startIso;
   const [y, m, d] = startIso.split('-').map(Number);
   const base = new Date(y, m - 1, d);
-  for (let offset = 0; offset <= 30; offset++) {
+
+  const isAllowed = (iso: string) => {
+    if (getHolidayInfo(iso, holidays).isHoliday) return false;
+    if (academicYear) {
+      return isDateInAcademicYear(iso, academicYear).valid;
+    }
+    return true;
+  };
+
+  // Search backward from startIso
+  const maxOffset = academicYear ? 180 : 30;
+  for (let offset = 0; offset <= maxOffset; offset++) {
     const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
     const iso = buildIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
-    if (!getHolidayInfo(iso, holidays).isHoliday) {
+    if (isAllowed(iso)) {
       return iso;
     }
   }
+
+  // If academicYear is provided and today is before term1Start / term2Start, search forward from term starts
+  if (academicYear) {
+    const candidates = [academicYear.term1Start, academicYear.term2Start].filter(Boolean) as string[];
+    for (const c of candidates) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(c)) continue;
+      const [cy, cm, cd] = c.split('-').map(Number);
+      const cBase = new Date(cy, cm - 1, cd);
+      for (let offset = 0; offset <= 30; offset++) {
+        const dt = new Date(cBase.getFullYear(), cBase.getMonth(), cBase.getDate() + offset);
+        const iso = buildIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
+        if (isAllowed(iso)) return iso;
+      }
+    }
+  }
+
   return startIso;
 }
 

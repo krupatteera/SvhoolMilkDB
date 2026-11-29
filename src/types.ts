@@ -3,6 +3,7 @@ export type MilkStatus = 'drank' | 'not_drank' | 'allergic' | 'absent';
 export interface SystemSettings {
   schoolName: string;
   affiliation: string;
+  directorName?: string;
   logoUrl: string;
   adminPin: string;
   activeAcademicYearId: string;

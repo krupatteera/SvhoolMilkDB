@@ -65,10 +65,10 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (yearRooms.length > 0 && !selectedRoomId) {
-      setSelectedRoomId(yearRooms[0].id);
-    } else if (yearRooms.length === 0) {
+    if (yearRooms.length === 0) {
       setSelectedRoomId('');
+    } else if (selectedRoomId !== 'ALL' && !yearRooms.some((r) => r.id === selectedRoomId)) {
+      setSelectedRoomId(yearRooms[0].id);
     }
   }, [yearRooms, selectedRoomId]);
 

@@ -8,9 +8,10 @@ import {
   getDaysInMonth,
   getHolidayInfo,
   getTodayIsoDate,
+  isDateInAcademicYear,
   toBuddhistYear,
 } from '../../utils/thaiDate';
-import { Holiday } from '../../types';
+import { AcademicYear, Holiday } from '../../types';
 
 interface ThaiDatePickerProps {
   value: string; // YYYY-MM-DD
@@ -19,6 +20,8 @@ interface ThaiDatePickerProps {
   disabled?: boolean;
   holidays?: Holiday[];
   disableHolidays?: boolean;
+  academicYear?: AcademicYear;
+  restrictToAcademicYear?: boolean;
   className?: string;
 }
 
@@ -29,6 +32,8 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
   disabled = false,
   holidays = [],
   disableHolidays = false,
+  academicYear,
+  restrictToAcademicYear = false,
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
@@ -69,6 +74,12 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
   const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
   const todayIso = getTodayIsoDate();
   const todayHolidayInfo = getHolidayInfo(todayIso, holidays);
+  const todayTermInfo = restrictToAcademicYear
+    ? isDateInAcademicYear(todayIso, academicYear)
+    : { valid: true, termLabel: '', reason: '' };
+  const todayBlocked =
+    (disableHolidays && todayHolidayInfo.isHoliday) ||
+    (restrictToAcademicYear && !todayTermInfo.valid);
 
   const handlePrevMonth = () => {
     if (viewMonth === 0) {
@@ -177,14 +188,24 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
               const isSelected = value === iso;
               const isToday = todayIso === iso;
               const hInfo = getHolidayInfo(iso, holidays);
-              const isBlocked = disableHolidays && hInfo.isHoliday;
+              const termInfo = restrictToAcademicYear
+                ? isDateInAcademicYear(iso, academicYear)
+                : { valid: true, termLabel: '', reason: '' };
+              const isOutOfTerm = restrictToAcademicYear && !termInfo.valid;
+              const isBlocked = (disableHolidays && hInfo.isHoliday) || isOutOfTerm;
+
+              const tooltip = hInfo.isHoliday
+                ? `วันหยุด: ${hInfo.reason}`
+                : isOutOfTerm
+                ? termInfo.reason
+                : formatThaiDate(iso);
 
               return (
                 <button
                   key={day}
                   type="button"
                   disabled={isBlocked}
-                  title={hInfo.isHoliday ? `วันหยุด: ${hInfo.reason}` : formatThaiDate(iso)}
+                  title={tooltip}
                   onClick={() => {
                     if (isBlocked) return;
                     onChange(iso);
@@ -192,7 +213,9 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
                   }}
                   className={`h-8 rounded-lg text-xs font-medium tabular-nums transition-colors ${
                     isBlocked
-                      ? 'bg-[#EF5350]/10 text-[#D32F2F]/50 line-through cursor-not-allowed'
+                      ? hInfo.isHoliday
+                        ? 'bg-[#EF5350]/10 text-[#D32F2F]/50 line-through cursor-not-allowed'
+                        : 'bg-slate-100 text-slate-300 cursor-not-allowed'
                       : isSelected
                       ? 'bg-[#0C7C82] text-white font-bold shadow-sm cursor-pointer'
                       : hInfo.isHoliday
@@ -212,7 +235,7 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
             <button
               type="button"
-              disabled={disableHolidays && todayHolidayInfo.isHoliday}
+              disabled={todayBlocked}
               onClick={() => {
                 onChange(todayIso);
                 setOpen(false);
@@ -220,7 +243,11 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
               className="text-[#0C7C82] hover:underline font-semibold cursor-pointer disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed"
             >
               วันนี้ ({formatThaiDate(todayIso)})
-              {disableHolidays && todayHolidayInfo.isHoliday ? ' · วันหยุด' : ''}
+              {disableHolidays && todayHolidayInfo.isHoliday
+                ? ' · วันหยุด'
+                : restrictToAcademicYear && !todayTermInfo.valid
+                ? ' · นอกภาคเรียน'
+                : ''}
             </button>
             {value && (
               <button

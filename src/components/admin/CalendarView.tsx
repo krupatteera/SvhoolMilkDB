@@ -46,19 +46,32 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   const yearId = academicYear?.id || '';
 
+  const yearHolidays = useMemo(
+    () => holidays.filter((h) => h.academicYearId === yearId),
+    [holidays, yearId]
+  );
+
   const sortedHolidays = useMemo(
-    () => [...holidays].sort((a, b) => a.date.localeCompare(b.date)),
-    [holidays]
+    () => [...yearHolidays].sort((a, b) => a.date.localeCompare(b.date)),
+    [yearHolidays]
   );
 
   const holidayMap = useMemo(
-    () => new Map(holidays.map((h) => [h.date, h])),
-    [holidays]
+    () => new Map(yearHolidays.map((h) => [h.date, h])),
+    [yearHolidays]
   );
 
   const daysInMonth = getDaysInMonth(viewYear, viewMonth);
   const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
   const todayIso = getTodayIsoDate();
+
+  if (!academicYear) {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-slate-500">
+        กรุณาเพิ่มและเลือกปีการศึกษาปัจจุบันในเมนู <strong>จัดการปีการศึกษา</strong> ก่อนจัดการปฏิทินวันหยุด
+      </div>
+    );
+  }
 
   const openAddModal = (presetIso = '') => {
     setEditing(null);
@@ -102,7 +115,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       return;
     }
 
-    const dup = holidays.some((h) => h.date === dateInput && h.id !== editing?.id);
+    const dup = yearHolidays.some((h) => h.date === dateInput && h.id !== editing?.id);
     if (dup) {
       await showWarning(
         'วันที่นี้ถูกกำหนดเป็นวันหยุดไว้แล้ว',
@@ -166,9 +179,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       {/* Header */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">ปฏิทินวันหยุดราชการและวันหยุดพิเศษ</h2>
+          <h2 className="text-lg font-bold text-slate-900">
+            ปฏิทินวันหยุดราชการและวันหยุดพิเศษ · ปีการศึกษา {academicYear.name}
+          </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            วันเสาร์-อาทิตย์ถูกกำหนดเป็นวันหยุดอัตโนมัติ · วันหยุดทั้งหมดจะไม่สามารถเช็คการดื่มนมและไม่แสดงในตารางรายงาน
+            วันเสาร์-อาทิตย์ถูกกำหนดเป็นวันหยุดอัตโนมัติ · วันหยุดทั้งหมดจะแยกตามปีการศึกษา ไม่สามารถเช็คการดื่มนมและไม่แสดงในตารางรายงาน
           </p>
         </div>
         <button
@@ -382,7 +397,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <ThaiDatePicker
               value={dateInput}
               onChange={setDateInput}
-              holidays={holidays}
+              holidays={yearHolidays}
             />
           </div>
           <div>

@@ -47,6 +47,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [db.teachers, academicYearId]
   );
 
+  const yearHolidays = useMemo(
+    () => db.holidays.filter((h) => h.academicYearId === academicYearId),
+    [db.holidays, academicYearId]
+  );
+
   const dayRecords = useMemo(
     () =>
       db.milkRecords.filter(
@@ -136,6 +141,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <ThaiDatePicker
             value={selectedDate}
             onChange={(d) => d && setSelectedDate(d)}
+            holidays={yearHolidays}
             className="w-full sm:w-52"
           />
         </div>

@@ -8,8 +8,13 @@ import {
   CalendarDays,
   BookOpenCheck,
 } from 'lucide-react';
-import { AppDatabase, MilkStatus, Teacher } from '../../types';
-import { formatThaiDate, getTodayIsoDate, getCurrentYearMonth } from '../../utils/thaiDate';
+import { AcademicYear, AppDatabase, MilkStatus, Teacher } from '../../types';
+import {
+  formatThaiDate,
+  getTodayIsoDate,
+  getCurrentYearMonth,
+  getNearestSchoolDay,
+} from '../../utils/thaiDate';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import {
   MilkStatusDoughnutChart,
@@ -22,6 +27,7 @@ interface TeacherDashboardProps {
   db: AppDatabase;
   teacher: Teacher;
   academicYearId: string;
+  academicYear?: AcademicYear;
   isLoading: boolean;
   onGoToMilkCheck: () => void;
 }
@@ -30,10 +36,18 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   db,
   teacher,
   academicYearId,
+  academicYear,
   isLoading,
   onGoToMilkCheck,
 }) => {
-  const [selectedDate, setSelectedDate] = useState(getTodayIsoDate());
+  const yearHolidays = useMemo(
+    () => db.holidays.filter((h) => h.academicYearId === academicYearId),
+    [db.holidays, academicYearId]
+  );
+
+  const [selectedDate, setSelectedDate] = useState(() =>
+    getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
+  );
   const selectedMonth = selectedDate ? selectedDate.slice(0, 7) : getCurrentYearMonth();
 
   const assignedClassroomIds = useMemo(() => {
@@ -43,12 +57,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     return new Set(ids);
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
+  // Show strictly ONLY the classrooms assigned to this homeroom teacher
   const myClassrooms = useMemo(() => {
-    const allRooms = db.classrooms.filter((c) => c.academicYearId === academicYearId);
-    if (assignedClassroomIds.size > 0) {
-      return allRooms.filter((c) => assignedClassroomIds.has(c.id));
-    }
-    return allRooms;
+    return db.classrooms
+      .filter((c) => c.academicYearId === academicYearId && assignedClassroomIds.has(c.id))
+      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th'));
   }, [db.classrooms, academicYearId, assignedClassroomIds]);
 
   const myClassroomSet = useMemo(
@@ -140,9 +153,9 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             สวัสดีคุณครู {teacher.fullName}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            {assignedClassroomIds.size > 0
+            {myClassrooms.length > 0
               ? `ห้องเรียนประจำชั้น: ${myClassrooms.map((c) => c.displayName).join(', ')}`
-              : 'แสดงภาพรวมทุกห้องเรียน (ยังไม่ได้กำหนดห้องประจำชั้น)'}
+              : 'ยังไม่ได้รับมอบหมายห้องเรียนประจำชั้นในปีการศึกษานี้ (กรุณาติดต่อผู้ดูแลระบบ)'}
             {' · '}วันที่ {formatThaiDate(selectedDate)}
           </p>
         </div>
@@ -153,6 +166,7 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
             <ThaiDatePicker
               value={selectedDate}
               onChange={(d) => d && setSelectedDate(d)}
+              holidays={yearHolidays}
               className="w-full sm:w-48"
             />
           </div>

@@ -826,6 +826,7 @@ export default function App() {
                 db={db}
                 teacher={session.teacher}
                 academicYearId={activeAcademicYear?.id || ''}
+                academicYear={activeAcademicYear}
                 isLoading={isLoadingData}
                 onGoToMilkCheck={() => setTeacherTab('milk-check')}
               />
@@ -835,6 +836,7 @@ export default function App() {
                 db={db}
                 teacher={session.teacher}
                 academicYearId={activeAcademicYear?.id || ''}
+                academicYear={activeAcademicYear}
                 onSaveMilkRecords={handleSaveMilkRecords}
               />
             )}

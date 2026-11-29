@@ -51,6 +51,7 @@ export const SHEET_SCHEMAS: Record<string, string[]> = {
 export const DEFAULT_SETTINGS: SystemSettings = {
   schoolName: '',
   affiliation: '',
+  directorName: '',
   logoUrl: '',
   adminPin: '000000',
   activeAcademicYearId: '',
@@ -97,6 +98,7 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
   const settings: SystemSettings = {
     schoolName: settingsMap.get('schoolName') || '',
     affiliation: settingsMap.get('affiliation') || '',
+    directorName: settingsMap.get('directorName') || '',
     logoUrl: settingsMap.get('logoUrl') || '',
     adminPin: normalizedPin,
     activeAcademicYearId: settingsMap.get('activeAcademicYearId') || '',
@@ -263,6 +265,7 @@ async function ensureSheetStructureOAuth(accessToken: string, spreadsheetId: str
               ? [
                   ['schoolName', ''],
                   ['affiliation', ''],
+                  ['directorName', ''],
                   ['logoUrl', ''],
                   ['adminPin', '000000'],
                   ['activeAcademicYearId', ''],
@@ -333,6 +336,7 @@ async function ensureSheetStructureServerApi(spreadsheetId: string) {
               ? [
                   ['schoolName', ''],
                   ['affiliation', ''],
+                  ['directorName', ''],
                   ['logoUrl', ''],
                   ['adminPin', '000000'],
                   ['activeAcademicYearId', ''],
@@ -552,6 +556,7 @@ export async function saveSettings(ctx: DbConnectionContext, settings: SystemSet
   await replaceSheetValues(ctx, 'Settings', [
     ['schoolName', settings.schoolName],
     ['affiliation', settings.affiliation],
+    ['directorName', settings.directorName || ''],
     ['logoUrl', settings.logoUrl],
     ['adminPin', settings.adminPin || '000000'],
     ['activeAcademicYearId', settings.activeAcademicYearId || ''],
@@ -675,6 +680,7 @@ export async function resetAllDatabase(ctx: DbConnectionContext, keepAdminPin: s
         SHEET_SCHEMAS.Settings,
         ['schoolName', ''],
         ['affiliation', ''],
+        ['directorName', ''],
         ['logoUrl', ''],
         ['adminPin', keepAdminPin || '000000'],
         ['activeAcademicYearId', ''],

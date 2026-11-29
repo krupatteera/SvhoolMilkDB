@@ -11,6 +11,7 @@ import {
   MessageSquareText,
 } from 'lucide-react';
 import {
+  AcademicYear,
   AppDatabase,
   MILK_STATUS_META,
   MilkRecord,
@@ -22,6 +23,7 @@ import {
   getHolidayInfo,
   getNearestSchoolDay,
   getTodayIsoDate,
+  isDateInAcademicYear,
 } from '../../utils/thaiDate';
 import { confirmDelete, showWarning } from '../../utils/swal';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
@@ -32,6 +34,7 @@ interface MilkCheckViewProps {
   db: AppDatabase;
   teacher: Teacher;
   academicYearId: string;
+  academicYear?: AcademicYear;
   onSaveMilkRecords: (allRecords: MilkRecord[]) => Promise<void>;
 }
 
@@ -45,15 +48,26 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   db,
   teacher,
   academicYearId,
+  academicYear,
   onSaveMilkRecords,
 }) => {
+  const yearHolidays = useMemo(
+    () => db.holidays.filter((h) => h.academicYearId === academicYearId),
+    [db.holidays, academicYearId]
+  );
+
   const [selectedDate, setSelectedDate] = useState(() =>
-    getNearestSchoolDay(getTodayIsoDate(), db.holidays)
+    getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
   );
 
   const holidayInfo = useMemo(
-    () => getHolidayInfo(selectedDate, db.holidays),
-    [selectedDate, db.holidays]
+    () => getHolidayInfo(selectedDate, yearHolidays),
+    [selectedDate, yearHolidays]
+  );
+
+  const termCheck = useMemo(
+    () => isDateInAcademicYear(selectedDate, academicYear),
+    [selectedDate, academicYear]
   );
 
   const yearRooms = useMemo(
@@ -72,25 +86,23 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     );
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
+  // Show strictly ONLY the homeroom classrooms assigned to this teacher
   const myRooms = useMemo(
     () => yearRooms.filter((r) => assignedRoomIds.has(r.id)),
-    [yearRooms, assignedRoomIds]
-  );
-
-  const otherRooms = useMemo(
-    () => yearRooms.filter((r) => !assignedRoomIds.has(r.id)),
     [yearRooms, assignedRoomIds]
   );
 
   const [selectedRoomId, setSelectedRoomId] = useState('');
 
   useEffect(() => {
-    if (myRooms.length > 0 && (!selectedRoomId || !yearRooms.some((r) => r.id === selectedRoomId))) {
+    if (myRooms.length === 0) {
+      setSelectedRoomId('');
+    } else if (!selectedRoomId || !myRooms.some((r) => r.id === selectedRoomId)) {
       setSelectedRoomId(myRooms[0].id);
-    } else if (yearRooms.length > 0 && !selectedRoomId) {
-      setSelectedRoomId(yearRooms[0].id);
     }
-  }, [myRooms, yearRooms, selectedRoomId]);
+  }, [myRooms, selectedRoomId]);
+
+  const canCheckMilk = myRooms.length > 0 && !holidayInfo.isHoliday && termCheck.valid;
 
   const roomStudents = useMemo(
     () =>
@@ -127,7 +139,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   }, [db.milkRecords, academicYearId, selectedDate, selectedRoomId]);
 
   const setStudentStatus = (studentId: string, status: MilkStatus) => {
-    if (holidayInfo.isHoliday) return;
+    if (!canCheckMilk) return;
     setDrafts((prev) => {
       const next = new Map<string, DraftRow>(prev);
       const curr = next.get(studentId);
@@ -141,7 +153,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleMarkAllDrank = () => {
-    if (holidayInfo.isHoliday) return;
+    if (!canCheckMilk) return;
     setDrafts((prev) => {
       const next = new Map<string, DraftRow>(prev);
       roomStudents.forEach((stu) => {
@@ -157,7 +169,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const openNoteModal = (studentId: string, studentName: string) => {
-    if (holidayInfo.isHoliday) return;
+    if (!canCheckMilk) return;
     const curr = drafts.get(studentId);
     setNoteTargetStudent({ id: studentId, name: studentName });
     setNoteInput(curr?.note || '');
@@ -181,7 +193,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleClearStudentRecord = async (studentId: string, studentName: string) => {
-    if (holidayInfo.isHoliday) return;
+    if (!canCheckMilk) return;
     const curr = drafts.get(studentId);
     if (!curr) return;
 
@@ -202,6 +214,17 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleSaveAll = async () => {
+    if (myRooms.length === 0) {
+      await showWarning(
+        'ยังไม่ได้รับมอบหมายห้องเรียนประจำชั้น',
+        'กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดครูประจำชั้น'
+      );
+      return;
+    }
+    if (!termCheck.valid) {
+      await showWarning('วันที่อยู่นอกช่วงปีการศึกษา', termCheck.reason);
+      return;
+    }
     if (holidayInfo.isHoliday) {
       await showWarning('ไม่สามารถบันทึกข้อมูลในวันหยุดได้', holidayInfo.reason);
       return;
@@ -294,7 +317,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           <div>
             <h2 className="text-lg font-bold text-slate-900">เช็คการดื่มนมนักเรียน</h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              เลือกวันที่และชั้นเรียน จากนั้นบันทึกสถานะและหมายเหตุรายบุคคล
+              แสดงเฉพาะห้องเรียนประจำชั้นของท่าน · ยึดวันที่เปิดเรียนตามปีการศึกษา{' '}
+              {academicYear?.name || '-'}
+              {termCheck.valid ? ` (${termCheck.termLabel})` : ''}
             </p>
           </div>
 
@@ -302,7 +327,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             <button
               type="button"
               onClick={handleMarkAllDrank}
-              disabled={roomStudents.length === 0 || holidayInfo.isHoliday}
+              disabled={roomStudents.length === 0 || !canCheckMilk}
               className="h-10 px-3.5 rounded-lg border border-[#26A69A] text-[#0C7C82] hover:bg-[#26A69A]/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <CheckCheck className="w-4 h-4" />
@@ -311,7 +336,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             <button
               type="button"
               onClick={handleSaveAll}
-              disabled={roomStudents.length === 0 || holidayInfo.isHoliday}
+              disabled={roomStudents.length === 0 || !canCheckMilk}
               className="h-10 px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <Save className="w-4 h-4" />
@@ -320,8 +345,32 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           </div>
         </div>
 
+        {/* Unassigned Homeroom Teacher Warning */}
+        {myRooms.length === 0 && (
+          <div className="rounded-xl bg-[#FFCA28]/18 border border-[#FBC02D]/50 px-4 py-3 flex items-center gap-3 text-sm text-[#9A6B00]">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <div>
+              <span className="font-bold">ยังไม่ได้รับมอบหมายห้องเรียนประจำชั้น: </span>
+              <span>
+                คุณครูจะเช็คการดื่มนมได้เฉพาะชั้นเรียนของตนเองเท่านั้น กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดครูประจำชั้น
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Academic Year Term Date Warning Banner */}
+        {!termCheck.valid && (
+          <div className="rounded-xl bg-[#EF5350]/10 border border-[#EF5350]/30 px-4 py-3 flex items-center gap-3 text-sm text-[#C62828]">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <div>
+              <span className="font-bold">วันที่ {formatThaiDate(selectedDate)} ไม่สามารถเช็คชื่อได้: </span>
+              <span>{termCheck.reason}</span>
+            </div>
+          </div>
+        )}
+
         {/* Holiday Warning Banner */}
-        {holidayInfo.isHoliday && (
+        {termCheck.valid && holidayInfo.isHoliday && (
           <div className="rounded-xl bg-[#EF5350]/10 border border-[#EF5350]/30 px-4 py-3 flex items-center gap-3 text-sm text-[#C62828]">
             <AlertTriangle className="w-5 h-5 shrink-0" />
             <div>
@@ -338,36 +387,29 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             <ThaiDatePicker
               value={selectedDate}
               onChange={(d) => d && setSelectedDate(d)}
-              holidays={db.holidays}
+              holidays={yearHolidays}
               disableHolidays={true}
+              academicYear={academicYear}
+              restrictToAcademicYear={true}
             />
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1.5">เลือกชั้นเรียน</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1.5">ห้องเรียนประจำชั้นของท่าน</label>
             <select
               value={selectedRoomId}
               onChange={(e) => setSelectedRoomId(e.target.value)}
-              className="w-full h-[42px] px-3.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82]"
+              disabled={myRooms.length === 0}
+              className="w-full h-[42px] px-3.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82] disabled:bg-slate-50"
             >
-              {yearRooms.length === 0 && <option value="">-- ยังไม่มีห้องเรียน --</option>}
-              {myRooms.length > 0 && (
-                <optgroup label="ห้องเรียนประจำชั้นของท่าน">
-                  {myRooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.displayName}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {otherRooms.length > 0 && (
-                <optgroup label={myRooms.length > 0 ? 'ห้องเรียนอื่น' : 'ห้องเรียนทั้งหมด'}>
-                  {otherRooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.displayName}
-                    </option>
-                  ))}
-                </optgroup>
+              {myRooms.length === 0 ? (
+                <option value="">-- ยังไม่ได้กำหนดห้องประจำชั้น --</option>
+              ) : (
+                myRooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.displayName}
+                  </option>
+                ))
               )}
             </select>
           </div>
@@ -406,7 +448,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
               {roomStudents.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
-                    ยังไม่มีรายชื่อนักเรียนในห้องเรียนนี้
+                    {myRooms.length === 0
+                      ? 'ยังไม่ได้กำหนดห้องเรียนประจำชั้นให้กับท่าน'
+                      : 'ยังไม่มีรายชื่อนักเรียนในห้องเรียนนี้'}
                   </td>
                 </tr>
               ) : (
@@ -426,7 +470,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                               <button
                                 key={btn.key}
                                 type="button"
-                                disabled={holidayInfo.isHoliday}
+                                disabled={!canCheckMilk}
                                 onClick={() => setStudentStatus(stu.id, btn.key)}
                                 className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
                                   active
@@ -445,7 +489,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         {draft?.note ? (
                           <button
                             type="button"
-                            disabled={holidayInfo.isHoliday}
+                            disabled={!canCheckMilk}
                             onClick={() => openNoteModal(stu.id, stu.fullName)}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#35B4B0]/15 text-xs text-slate-700 max-w-[220px] truncate cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="คลิกเพื่อแก้ไขหมายเหตุ"
@@ -456,7 +500,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         ) : (
                           <button
                             type="button"
-                            disabled={holidayInfo.isHoliday}
+                            disabled={!canCheckMilk}
                             onClick={() => openNoteModal(stu.id, stu.fullName)}
                             className="text-xs text-slate-400 hover:text-[#0C7C82] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
@@ -467,7 +511,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={holidayInfo.isHoliday}
+                          disabled={!canCheckMilk}
                           onClick={() => openNoteModal(stu.id, stu.fullName)}
                           className="p-2 rounded-lg text-slate-500 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           title="แก้ไขหมายเหตุ"
@@ -477,7 +521,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         {draft && (
                           <button
                             type="button"
-                            disabled={holidayInfo.isHoliday}
+                            disabled={!canCheckMilk}
                             onClick={() => handleClearStudentRecord(stu.id, stu.fullName)}
                             className="p-2 rounded-lg text-slate-500 hover:text-[#D32F2F] hover:bg-[#EF5350]/12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="ลบรายการเช็คนี้"

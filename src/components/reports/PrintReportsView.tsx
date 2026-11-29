@@ -22,16 +22,16 @@ interface PrintReportsViewProps {
 
 const renderStatusSymbol = (status?: MilkStatus) => {
   if (status === 'drank') {
-    return <span className="print-symbol-green text-[#16a34a] font-bold">✓</span>;
+    return <span className="font-bold text-black">✓</span>;
   }
   if (status === 'not_drank') {
-    return <span className="print-symbol-red text-[#dc2626] font-bold">✗</span>;
+    return <span className="font-bold text-black">✗</span>;
   }
   if (status === 'allergic') {
     return <span className="font-bold text-black">พ</span>;
   }
   if (status === 'absent') {
-    return <span className="font-bold text-black">ขาด</span>;
+    return <span className="font-bold text-black">ข</span>;
   }
   return '';
 };
@@ -43,15 +43,20 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
 }) => {
   const yearId = academicYear?.id || '';
 
+  const yearHolidays = useMemo(
+    () => db.holidays.filter((h) => h.academicYearId === yearId),
+    [db.holidays, yearId]
+  );
+
   const [reportMode, setReportMode] = useState<'daily' | 'monthly'>('daily');
   const [selectedDate, setSelectedDate] = useState(() =>
-    getNearestSchoolDay(getTodayIsoDate(), db.holidays)
+    getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
   );
   const [selectedMonth, setSelectedMonth] = useState(getCurrentYearMonth());
 
   const dailyHolidayInfo = useMemo(
-    () => getHolidayInfo(selectedDate, db.holidays),
-    [selectedDate, db.holidays]
+    () => getHolidayInfo(selectedDate, yearHolidays),
+    [selectedDate, yearHolidays]
   );
 
   const yearRooms = useMemo(() => {
@@ -65,8 +70,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           .filter((h) => h.academicYearId === yearId && h.teacherId === restrictToTeacherId)
           .map((h) => h.classroomId)
       );
-      const assigned = all.filter((r) => assignedIds.has(r.id));
-      return assigned.length > 0 ? assigned : all;
+      return all.filter((r) => assignedIds.has(r.id));
     }
     return all;
   }, [db.classrooms, db.homeroomTeachers, yearId, restrictToTeacherId]);
@@ -74,7 +78,9 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   const [selectedRoomId, setSelectedRoomId] = useState('');
 
   useEffect(() => {
-    if (yearRooms.length > 0 && !yearRooms.some((r) => r.id === selectedRoomId)) {
+    if (yearRooms.length === 0) {
+      setSelectedRoomId('');
+    } else if (!yearRooms.some((r) => r.id === selectedRoomId)) {
       setSelectedRoomId(yearRooms[0].id);
     }
   }, [yearRooms, selectedRoomId]);
@@ -86,7 +92,10 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       .filter((h) => h.academicYearId === yearId && h.classroomId === selectedRoomId)
       .map((h) => h.teacherId);
     return teacherIds
-      .map((id) => db.teachers.find((t) => t.id === id)?.fullName)
+      .map(
+        (id) =>
+          db.teachers.find((t) => t.academicYearId === yearId && t.id === id)?.fullName
+      )
       .filter(Boolean) as string[];
   }, [db.homeroomTeachers, db.teachers, yearId, selectedRoomId]);
 
@@ -123,16 +132,16 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     return c;
   }, [roomStudents, dailyRecordMap]);
 
-  // Monthly report matrix — exclude weekends and custom holidays
+  // Monthly report matrix — exclude weekends and custom holidays of this academic year
   const [monthYearNum, monthNum] = (selectedMonth || getCurrentYearMonth()).split('-').map(Number);
   const daysCount = getDaysInMonth(monthYearNum, monthNum - 1);
 
   const schoolDays = useMemo(() => {
     return Array.from({ length: daysCount }, (_, i) => i + 1).filter((d) => {
       const iso = buildIsoDate(monthYearNum, monthNum - 1, d);
-      return !getHolidayInfo(iso, db.holidays).isHoliday;
+      return !getHolidayInfo(iso, yearHolidays).isHoliday;
     });
-  }, [daysCount, monthYearNum, monthNum, db.holidays]);
+  }, [daysCount, monthYearNum, monthNum, yearHolidays]);
 
   const monthlyMatrixMap = useMemo(() => {
     const map = new Map<string, MilkStatus>();
@@ -175,9 +184,9 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4 no-print">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">พิมพ์รายงานข้อมูล (PDF แนวนอน)</h2>
+            <h2 className="text-lg font-bold text-slate-900">พิมพ์รายงานข้อมูล (PDF ขาวดำ แนวนอน)</h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              เอกสารจัดรูปแบบตารางสีดำแนวนอนพอดี 1 หน้ากระดาษ และไม่แสดงวันเสาร์-อาทิตย์หรือวันหยุดที่กำหนดไว้
+              เอกสารจัดรูปแบบตารางสีขาวดำแนวนอนพอดี 1 หน้ากระดาษ และไม่แสดงวันเสาร์-อาทิตย์หรือวันหยุดที่กำหนดไว้
             </p>
           </div>
 
@@ -218,7 +227,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               <ThaiDatePicker
                 value={selectedDate}
                 onChange={(d) => d && setSelectedDate(d)}
-                holidays={db.holidays}
+                holidays={yearHolidays}
                 disableHolidays={true}
               />
             ) : (
@@ -227,13 +236,20 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1.5">เลือกชั้นเรียน</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1.5">
+              {restrictToTeacherId ? 'ห้องเรียนประจำชั้นของท่าน' : 'เลือกชั้นเรียน'}
+            </label>
             <select
               value={selectedRoomId}
               onChange={(e) => setSelectedRoomId(e.target.value)}
-              className="w-full h-[42px] px-3.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82]"
+              disabled={yearRooms.length === 0}
+              className="w-full h-[42px] px-3.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82] disabled:bg-slate-50"
             >
-              {yearRooms.length === 0 && <option value="">-- ยังไม่มีห้องเรียน --</option>}
+              {yearRooms.length === 0 && (
+                <option value="">
+                  {restrictToTeacherId ? '-- ยังไม่ได้กำหนดห้องประจำชั้น --' : '-- ยังไม่มีห้องเรียน --'}
+                </option>
+              )}
               {yearRooms.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.displayName}
@@ -250,14 +266,14 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               className="w-full sm:w-auto h-[42px] px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
-              <span>พิมพ์รายงาน / PDF (แนวนอน)</span>
+              <span>พิมพ์รายงาน / PDF (ขาวดำ แนวนอน)</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Printable Sheet Document (Landscape, Plain Black Table, 1-Page Fit) */}
-      <div className="bg-white border border-slate-300 rounded-xl p-4 sm:p-5 text-black print-only-container">
+      {/* Printable Sheet Document (Landscape, Strictly Black & White, 1-Page Fit) */}
+      <div className="bg-white border border-black rounded-xl p-4 sm:p-5 text-black print-only-container grayscale">
         {/* Compact Official Black & White Report Header */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pb-2 border-b border-black mb-2.5">
           <div className="flex items-center gap-3">
@@ -267,7 +283,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                   src={db.settings.logoUrl}
                   alt="โลโก้โรงเรียน"
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
+                  className="w-full h-full object-contain grayscale"
                 />
               ) : (
                 <Milk className="w-6 h-6 text-black" />
@@ -310,59 +326,184 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           </div>
         </div>
 
-        {/* Report Body: Daily */}
-        {reportMode === 'daily' && (
+        {/* Unassigned Homeroom Teacher Notice */}
+        {restrictToTeacherId && yearRooms.length === 0 ? (
+          <div className="border border-black p-6 text-center text-xs text-black my-4">
+            <p className="font-bold">ยังไม่ได้รับมอบหมายห้องเรียนประจำชั้นในปีการศึกษา {academicYear.name}</p>
+            <p className="mt-1">ครูประจำชั้นสามารถดูและพิมพ์รายงานได้เฉพาะชั้นเรียนของตนเองเท่านั้น</p>
+          </div>
+        ) : (
           <>
-            {dailyHolidayInfo.isHoliday ? (
-              <div className="border border-black p-6 text-center text-xs text-black my-4">
-                <CalendarOff className="w-6 h-6 mx-auto mb-1.5 text-black" />
-                <p className="font-bold">
-                  วันที่ {formatThaiDateFull(selectedDate)} เป็นวันหยุด ({dailyHolidayInfo.reason})
-                </p>
-                <p className="mt-1">ไม่แสดงตารางบันทึกการดื่มนมในวันหยุด กรุณาเลือกวันเปิดเรียนอื่น</p>
-              </div>
-            ) : (
+            {/* Report Body: Daily */}
+            {reportMode === 'daily' && (
+              <>
+                {dailyHolidayInfo.isHoliday ? (
+                  <div className="border border-black p-6 text-center text-xs text-black my-4">
+                    <CalendarOff className="w-6 h-6 mx-auto mb-1.5 text-black" />
+                    <p className="font-bold">
+                      วันที่ {formatThaiDateFull(selectedDate)} เป็นวันหยุด ({dailyHolidayInfo.reason})
+                    </p>
+                    <p className="mt-1">ไม่แสดงตารางบันทึกการดื่มนมในวันหยุด กรุณาเลือกวันเปิดเรียนอื่น</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[11px] leading-tight border-collapse border border-black text-black">
+                        <thead>
+                          <tr className="bg-white text-black">
+                            <th
+                              rowSpan={2}
+                              className="border border-black px-2 py-1 w-12 text-center font-bold"
+                            >
+                              ลำดับ
+                            </th>
+                            <th
+                              rowSpan={2}
+                              className="border border-black px-2.5 py-1 text-left font-bold min-w-[190px]"
+                            >
+                              ชื่อ - นามสกุล
+                            </th>
+                            <th
+                              colSpan={4}
+                              className="border border-black px-2 py-1 text-center font-bold"
+                            >
+                              สถานะ
+                            </th>
+                            <th
+                              rowSpan={2}
+                              className="border border-black px-2.5 py-1 text-left font-bold min-w-[180px]"
+                            >
+                              หมายเหตุ
+                            </th>
+                          </tr>
+                          <tr className="bg-white text-black">
+                            <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                              ดื่มนม
+                            </th>
+                            <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                              ไม่ได้ดื่ม
+                            </th>
+                            <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                              แพ้นม
+                            </th>
+                            <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                              ไม่ได้มา
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {roomStudents.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="border border-black px-3 py-6 text-center text-black">
+                                ไม่มีรายชื่อนักเรียนในห้องเรียนนี้
+                              </td>
+                            </tr>
+                          ) : (
+                            <>
+                              {roomStudents.map((stu) => {
+                                const rec = dailyRecordMap.get(stu.id);
+                                return (
+                                  <tr key={stu.id} className="bg-white text-black">
+                                    <td className="border border-black px-2 py-[3px] text-center tabular-nums">
+                                      {stu.orderNo}
+                                    </td>
+                                    <td className="border border-black px-2.5 py-[3px]">
+                                      {stu.fullName}
+                                    </td>
+                                    <td className="border border-black px-2 py-[3px] text-center text-xs">
+                                      {rec?.status === 'drank' ? renderStatusSymbol('drank') : ''}
+                                    </td>
+                                    <td className="border border-black px-2 py-[3px] text-center text-xs">
+                                      {rec?.status === 'not_drank' ? renderStatusSymbol('not_drank') : ''}
+                                    </td>
+                                    <td className="border border-black px-2 py-[3px] text-center">
+                                      {rec?.status === 'allergic' ? renderStatusSymbol('allergic') : ''}
+                                    </td>
+                                    <td className="border border-black px-2 py-[3px] text-center">
+                                      {rec?.status === 'absent' ? renderStatusSymbol('absent') : ''}
+                                    </td>
+                                    <td className="border border-black px-2.5 py-[3px]">
+                                      {rec?.note || ''}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                              <tr className="bg-white font-bold text-black">
+                                <td colSpan={2} className="border border-black px-2.5 py-1 text-right">
+                                  รวม (คน)
+                                </td>
+                                <td className="border border-black px-2 py-1 text-center tabular-nums">
+                                  {dailySummary.drank}
+                                </td>
+                                <td className="border border-black px-2 py-1 text-center tabular-nums">
+                                  {dailySummary.not_drank}
+                                </td>
+                                <td className="border border-black px-2 py-1 text-center tabular-nums">
+                                  {dailySummary.allergic}
+                                </td>
+                                <td className="border border-black px-2 py-1 text-center tabular-nums">
+                                  {dailySummary.absent}
+                                </td>
+                                <td className="border border-black px-2.5 py-1 tabular-nums">
+                                  ทั้งหมด {roomStudents.length} คน
+                                </td>
+                              </tr>
+                            </>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Explanation Note inside Daily Document */}
+                    <div className="mt-2 text-[10.5px] text-black flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="font-bold">หมายเหตุสัญลักษณ์:</span>
+                      <span>
+                        <strong>✓</strong> = ดื่มนม
+                      </span>
+                      <span>
+                        <strong>✗</strong> = ไม่ได้ดื่ม
+                      </span>
+                      <span>
+                        <strong>พ</strong> = แพ้นม
+                      </span>
+                      <span>
+                        <strong>ข</strong> = ไม่ได้มา
+                      </span>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
+
+            {/* Report Body: Monthly Matrix (Excludes Sat-Sun & Holidays) */}
+            {reportMode === 'monthly' && (
               <>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-[11px] leading-tight border-collapse border border-black text-black">
+                  <table className="w-full text-[10px] leading-tight border-collapse border border-black text-black">
                     <thead>
                       <tr className="bg-white text-black">
-                        <th
-                          rowSpan={2}
-                          className="border border-black px-2 py-1 w-12 text-center font-bold"
-                        >
-                          ลำดับ
-                        </th>
-                        <th
-                          rowSpan={2}
-                          className="border border-black px-2.5 py-1 text-left font-bold min-w-[190px]"
-                        >
+                        <th className="border border-black px-1 py-1 text-center w-7 font-bold">ที่</th>
+                        <th className="border border-black px-1.5 py-1 text-left min-w-[130px] font-bold">
                           ชื่อ - นามสกุล
                         </th>
-                        <th
-                          colSpan={4}
-                          className="border border-black px-2 py-1 text-center font-bold"
-                        >
-                          สถานะ
-                        </th>
-                        <th
-                          rowSpan={2}
-                          className="border border-black px-2.5 py-1 text-left font-bold min-w-[180px]"
-                        >
-                          หมายเหตุ
-                        </th>
-                      </tr>
-                      <tr className="bg-white text-black">
-                        <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                        {schoolDays.map((d) => (
+                          <th
+                            key={d}
+                            className="border border-black px-0.5 py-1 text-center w-6 tabular-nums font-bold"
+                          >
+                            {d}
+                          </th>
+                        ))}
+                        <th className="border border-black px-1 py-1 text-center w-10 font-bold">
                           ดื่มนม
                         </th>
-                        <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                        <th className="border border-black px-1 py-1 text-center w-11 font-bold">
                           ไม่ได้ดื่ม
                         </th>
-                        <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                        <th className="border border-black px-1 py-1 text-center w-9 font-bold">
                           แพ้นม
                         </th>
-                        <th className="border border-black px-2 py-1 w-20 text-center font-bold">
+                        <th className="border border-black px-1 py-1 text-center w-10 font-bold">
                           ไม่ได้มา
                         </th>
                       </tr>
@@ -370,58 +511,71 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                     <tbody>
                       {roomStudents.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="border border-black px-3 py-6 text-center text-black">
+                          <td
+                            colSpan={schoolDays.length + 6}
+                            className="border border-black px-3 py-6 text-center text-black"
+                          >
                             ไม่มีรายชื่อนักเรียนในห้องเรียนนี้
                           </td>
                         </tr>
                       ) : (
                         <>
                           {roomStudents.map((stu) => {
-                            const rec = dailyRecordMap.get(stu.id);
+                            const totals = { drank: 0, not_drank: 0, allergic: 0, absent: 0 };
                             return (
                               <tr key={stu.id} className="bg-white text-black">
-                                <td className="border border-black px-2 py-[3px] text-center tabular-nums">
+                                <td className="border border-black px-1 py-[2px] text-center tabular-nums">
                                   {stu.orderNo}
                                 </td>
-                                <td className="border border-black px-2.5 py-[3px]">
+                                <td className="border border-black px-1.5 py-[2px] whitespace-nowrap">
                                   {stu.fullName}
                                 </td>
-                                <td className="border border-black px-2 py-[3px] text-center text-xs">
-                                  {rec?.status === 'drank' ? renderStatusSymbol('drank') : ''}
+                                {schoolDays.map((d) => {
+                                  const iso = buildIsoDate(monthYearNum, monthNum - 1, d);
+                                  const st = monthlyMatrixMap.get(`${stu.id}_${iso}`);
+                                  if (st) totals[st] += 1;
+                                  return (
+                                    <td
+                                      key={d}
+                                      className="border border-black px-0.5 py-[2px] text-center"
+                                    >
+                                      {renderStatusSymbol(st)}
+                                    </td>
+                                  );
+                                })}
+                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                  {totals.drank}
                                 </td>
-                                <td className="border border-black px-2 py-[3px] text-center text-xs">
-                                  {rec?.status === 'not_drank' ? renderStatusSymbol('not_drank') : ''}
+                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                  {totals.not_drank}
                                 </td>
-                                <td className="border border-black px-2 py-[3px] text-center">
-                                  {rec?.status === 'allergic' ? renderStatusSymbol('allergic') : ''}
+                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                  {totals.allergic}
                                 </td>
-                                <td className="border border-black px-2 py-[3px] text-center">
-                                  {rec?.status === 'absent' ? renderStatusSymbol('absent') : ''}
-                                </td>
-                                <td className="border border-black px-2.5 py-[3px]">
-                                  {rec?.note || ''}
+                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                  {totals.absent}
                                 </td>
                               </tr>
                             );
                           })}
                           <tr className="bg-white font-bold text-black">
-                            <td colSpan={2} className="border border-black px-2.5 py-1 text-right">
-                              รวม (คน)
+                            <td
+                              colSpan={schoolDays.length + 2}
+                              className="border border-black px-2 py-1 text-right"
+                            >
+                              รวมทั้งหมด (ครั้ง)
                             </td>
-                            <td className="border border-black px-2 py-1 text-center tabular-nums">
-                              {dailySummary.drank}
+                            <td className="border border-black px-1 py-1 text-center tabular-nums">
+                              {monthlyGrandTotals.drank}
                             </td>
-                            <td className="border border-black px-2 py-1 text-center tabular-nums">
-                              {dailySummary.not_drank}
+                            <td className="border border-black px-1 py-1 text-center tabular-nums">
+                              {monthlyGrandTotals.not_drank}
                             </td>
-                            <td className="border border-black px-2 py-1 text-center tabular-nums">
-                              {dailySummary.allergic}
+                            <td className="border border-black px-1 py-1 text-center tabular-nums">
+                              {monthlyGrandTotals.allergic}
                             </td>
-                            <td className="border border-black px-2 py-1 text-center tabular-nums">
-                              {dailySummary.absent}
-                            </td>
-                            <td className="border border-black px-2.5 py-1 tabular-nums">
-                              ทั้งหมด {roomStudents.length} คน
+                            <td className="border border-black px-1 py-1 text-center tabular-nums">
+                              {monthlyGrandTotals.absent}
                             </td>
                           </tr>
                         </>
@@ -430,173 +584,45 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                   </table>
                 </div>
 
-                {/* Explanation Note inside Daily Document */}
+                {/* Explanation Note inside Monthly Document */}
                 <div className="mt-2 text-[10.5px] text-black flex flex-wrap items-center gap-x-4 gap-y-1">
                   <span className="font-bold">หมายเหตุสัญลักษณ์:</span>
                   <span>
-                    <span className="print-symbol-green text-[#16a34a] font-bold">✓</span> = ดื่มนม
+                    <strong>✓</strong> = ดื่มนม
                   </span>
                   <span>
-                    <span className="print-symbol-red text-[#dc2626] font-bold">✗</span> = ไม่ได้ดื่ม
+                    <strong>✗</strong> = ไม่ได้ดื่ม
                   </span>
                   <span>
                     <strong>พ</strong> = แพ้นม
                   </span>
                   <span>
-                    <strong>ขาด</strong> = ไม่ได้มา
+                    <strong>ข</strong> = ไม่ได้มา
                   </span>
+                  <span>· ตารางไม่แสดงวันที่เป็นวันเสาร์-อาทิตย์ และวันหยุดตามปฏิทิน</span>
                 </div>
               </>
             )}
-          </>
-        )}
 
-        {/* Report Body: Monthly Matrix (Excludes Sat-Sun & Holidays) */}
-        {reportMode === 'monthly' && (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full text-[10px] leading-tight border-collapse border border-black text-black">
-                <thead>
-                  <tr className="bg-white text-black">
-                    <th className="border border-black px-1 py-1 text-center w-7 font-bold">ที่</th>
-                    <th className="border border-black px-1.5 py-1 text-left min-w-[130px] font-bold">
-                      ชื่อ - นามสกุล
-                    </th>
-                    {schoolDays.map((d) => (
-                      <th
-                        key={d}
-                        className="border border-black px-0.5 py-1 text-center w-6 tabular-nums font-bold"
-                      >
-                        {d}
-                      </th>
-                    ))}
-                    <th className="border border-black px-1 py-1 text-center w-10 font-bold">
-                      ดื่มนม
-                    </th>
-                    <th className="border border-black px-1 py-1 text-center w-11 font-bold">
-                      ไม่ได้ดื่ม
-                    </th>
-                    <th className="border border-black px-1 py-1 text-center w-9 font-bold">
-                      แพ้นม
-                    </th>
-                    <th className="border border-black px-1 py-1 text-center w-10 font-bold">
-                      ไม่ได้มา
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {roomStudents.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={schoolDays.length + 6}
-                        className="border border-black px-3 py-6 text-center text-black"
-                      >
-                        ไม่มีรายชื่อนักเรียนในห้องเรียนนี้
-                      </td>
-                    </tr>
-                  ) : (
-                    <>
-                      {roomStudents.map((stu) => {
-                        const totals = { drank: 0, not_drank: 0, allergic: 0, absent: 0 };
-                        return (
-                          <tr key={stu.id} className="bg-white text-black">
-                            <td className="border border-black px-1 py-[2px] text-center tabular-nums">
-                              {stu.orderNo}
-                            </td>
-                            <td className="border border-black px-1.5 py-[2px] whitespace-nowrap">
-                              {stu.fullName}
-                            </td>
-                            {schoolDays.map((d) => {
-                              const iso = buildIsoDate(monthYearNum, monthNum - 1, d);
-                              const st = monthlyMatrixMap.get(`${stu.id}_${iso}`);
-                              if (st) totals[st] += 1;
-                              return (
-                                <td
-                                  key={d}
-                                  className="border border-black px-0.5 py-[2px] text-center"
-                                >
-                                  {renderStatusSymbol(st)}
-                                </td>
-                              );
-                            })}
-                            <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
-                              {totals.drank}
-                            </td>
-                            <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
-                              {totals.not_drank}
-                            </td>
-                            <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
-                              {totals.allergic}
-                            </td>
-                            <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
-                              {totals.absent}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                      <tr className="bg-white font-bold text-black">
-                        <td
-                          colSpan={schoolDays.length + 2}
-                          className="border border-black px-2 py-1 text-right"
-                        >
-                          รวมทั้งหมด (ครั้ง)
-                        </td>
-                        <td className="border border-black px-1 py-1 text-center tabular-nums">
-                          {monthlyGrandTotals.drank}
-                        </td>
-                        <td className="border border-black px-1 py-1 text-center tabular-nums">
-                          {monthlyGrandTotals.not_drank}
-                        </td>
-                        <td className="border border-black px-1 py-1 text-center tabular-nums">
-                          {monthlyGrandTotals.allergic}
-                        </td>
-                        <td className="border border-black px-1 py-1 text-center tabular-nums">
-                          {monthlyGrandTotals.absent}
-                        </td>
-                      </tr>
-                    </>
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Explanation Note inside Monthly Document */}
-            <div className="mt-2 text-[10.5px] text-black flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-bold">หมายเหตุสัญลักษณ์:</span>
-              <span>
-                <span className="print-symbol-green text-[#16a34a] font-bold">✓</span> = ดื่มนม
-              </span>
-              <span>
-                <span className="print-symbol-red text-[#dc2626] font-bold">✗</span> = ไม่ได้ดื่ม
-              </span>
-              <span>
-                <strong>พ</strong> = แพ้นม
-              </span>
-              <span>
-                <strong>ขาด</strong> = ไม่ได้มา
-              </span>
-              <span>· ตารางไม่แสดงวันที่เป็นวันเสาร์-อาทิตย์ และวันหยุดตามปฏิทิน</span>
+            {/* Compact Signature Block (Plain Black, Stays on Same Landscape Page) */}
+            <div className="mt-4 pt-2 grid grid-cols-2 gap-8 text-[11px] text-center text-black print-break-inside-avoid">
+              <div>
+                <p>ลงชื่อ......................................................ผู้บันทึกข้อมูล</p>
+                <p className="mt-0.5 text-black">
+                  ({homeroomTeacherNames[0] || '......................................................'})
+                </p>
+                <p className="text-black">ครูประจำชั้น {selectedRoom?.displayName || ''}</p>
+              </div>
+              <div>
+                <p>ลงชื่อ......................................................ผู้รับรอง</p>
+                <p className="mt-0.5 text-black">
+                  ({db.settings.directorName?.trim() || '......................................................'})
+                </p>
+                <p className="text-black">ผู้อำนวยการสถานศึกษา</p>
+              </div>
             </div>
           </>
         )}
-
-        {/* Compact Signature Block (Plain Black, Stays on Same Landscape Page) */}
-        <div className="mt-4 pt-2 grid grid-cols-2 gap-8 text-[11px] text-center text-black print-break-inside-avoid">
-          <div>
-            <p>ลงชื่อ......................................................ผู้บันทึกข้อมูล</p>
-            <p className="mt-0.5 text-black">
-              ({homeroomTeacherNames[0] || '......................................................'})
-            </p>
-            <p className="text-black">ครูประจำชั้น {selectedRoom?.displayName || ''}</p>
-          </div>
-          <div>
-            <p>ลงชื่อ......................................................ผู้รับรอง</p>
-            <p className="mt-0.5 text-black">
-              (......................................................)
-            </p>
-            <p className="text-black">ผู้อำนวยการสถานศึกษา / รองผู้อำนวยการ</p>
-          </div>
-        </div>
       </div>
     </div>
   );
