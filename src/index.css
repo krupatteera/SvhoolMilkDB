@@ -122,22 +122,21 @@
   background: rgba(12, 124, 130, 0.42);
 }
 
-/* Print Styles for PDF Reports */
+/* Print Styles for PDF Reports (Landscape A4, 1-page fit, plain black table + exact symbol colors) */
 @media print {
   @page {
-    size: A4 portrait;
-    margin: 12mm;
+    size: A4 landscape;
+    margin: 8mm 10mm;
   }
 
-  body.print-landscape {
-    /* Optional class toggled when printing monthly matrix */
-  }
-
+  html,
   body {
     background: #ffffff !important;
     color: #000000 !important;
     margin: 0 !important;
     padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .no-print {
@@ -147,10 +146,25 @@
   .print-only-container {
     display: block !important;
     width: 100% !important;
+    max-width: none !important;
     margin: 0 !important;
     padding: 0 !important;
     border: none !important;
     box-shadow: none !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .print-symbol-green {
+    color: #16a34a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-symbol-red {
+    color: #dc2626 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .print-break-inside-avoid {

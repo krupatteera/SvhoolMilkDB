@@ -17,7 +17,12 @@ import {
   MilkStatus,
   Teacher,
 } from '../../types';
-import { formatThaiDate, getTodayIsoDate } from '../../utils/thaiDate';
+import {
+  formatThaiDate,
+  getHolidayInfo,
+  getNearestSchoolDay,
+  getTodayIsoDate,
+} from '../../utils/thaiDate';
 import { confirmDelete, showWarning } from '../../utils/swal';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import { Modal } from '../ui/Modal';
@@ -42,7 +47,14 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   academicYearId,
   onSaveMilkRecords,
 }) => {
-  const [selectedDate, setSelectedDate] = useState(getTodayIsoDate());
+  const [selectedDate, setSelectedDate] = useState(() =>
+    getNearestSchoolDay(getTodayIsoDate(), db.holidays)
+  );
+
+  const holidayInfo = useMemo(
+    () => getHolidayInfo(selectedDate, db.holidays),
+    [selectedDate, db.holidays]
+  );
 
   const yearRooms = useMemo(
     () =>
@@ -115,6 +127,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   }, [db.milkRecords, academicYearId, selectedDate, selectedRoomId]);
 
   const setStudentStatus = (studentId: string, status: MilkStatus) => {
+    if (holidayInfo.isHoliday) return;
     setDrafts((prev) => {
       const next = new Map<string, DraftRow>(prev);
       const curr = next.get(studentId);
@@ -128,6 +141,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleMarkAllDrank = () => {
+    if (holidayInfo.isHoliday) return;
     setDrafts((prev) => {
       const next = new Map<string, DraftRow>(prev);
       roomStudents.forEach((stu) => {
@@ -143,6 +157,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const openNoteModal = (studentId: string, studentName: string) => {
+    if (holidayInfo.isHoliday) return;
     const curr = drafts.get(studentId);
     setNoteTargetStudent({ id: studentId, name: studentName });
     setNoteInput(curr?.note || '');
@@ -166,6 +181,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleClearStudentRecord = async (studentId: string, studentName: string) => {
+    if (holidayInfo.isHoliday) return;
     const curr = drafts.get(studentId);
     if (!curr) return;
 
@@ -186,6 +202,10 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   };
 
   const handleSaveAll = async () => {
+    if (holidayInfo.isHoliday) {
+      await showWarning('ไม่สามารถบันทึกข้อมูลในวันหยุดได้', holidayInfo.reason);
+      return;
+    }
     if (!selectedDate || !selectedRoomId) {
       await showWarning('กรุณาเลือกวันที่และชั้นเรียน');
       return;
@@ -282,8 +302,8 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             <button
               type="button"
               onClick={handleMarkAllDrank}
-              disabled={roomStudents.length === 0}
-              className="h-10 px-3.5 rounded-lg border border-[#26A69A] text-[#0C7C82] hover:bg-[#26A69A]/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              disabled={roomStudents.length === 0 || holidayInfo.isHoliday}
+              className="h-10 px-3.5 rounded-lg border border-[#26A69A] text-[#0C7C82] hover:bg-[#26A69A]/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <CheckCheck className="w-4 h-4" />
               <span>เช็คดื่มนมทั้งหมด</span>
@@ -291,8 +311,8 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             <button
               type="button"
               onClick={handleSaveAll}
-              disabled={roomStudents.length === 0}
-              className="h-10 px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              disabled={roomStudents.length === 0 || holidayInfo.isHoliday}
+              className="h-10 px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <Save className="w-4 h-4" />
               <span>บันทึกข้อมูลลง Google Sheets</span>
@@ -300,11 +320,27 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           </div>
         </div>
 
+        {/* Holiday Warning Banner */}
+        {holidayInfo.isHoliday && (
+          <div className="rounded-xl bg-[#EF5350]/10 border border-[#EF5350]/30 px-4 py-3 flex items-center gap-3 text-sm text-[#C62828]">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <div>
+              <span className="font-bold">วันที่ {formatThaiDate(selectedDate)} เป็นวันหยุด: </span>
+              <span>{holidayInfo.reason} — ไม่สามารถเช็คการดื่มนมได้ กรุณาเลือกวันเปิดเรียนอื่น</span>
+            </div>
+          </div>
+        )}
+
         {/* Date & Classroom Pickers */}
         <div className="pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 items-end">
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1.5">วันที่เช็คชื่อ (พ.ศ.)</label>
-            <ThaiDatePicker value={selectedDate} onChange={(d) => d && setSelectedDate(d)} />
+            <ThaiDatePicker
+              value={selectedDate}
+              onChange={(d) => d && setSelectedDate(d)}
+              holidays={db.holidays}
+              disableHolidays={true}
+            />
           </div>
 
           <div>
@@ -390,8 +426,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                               <button
                                 key={btn.key}
                                 type="button"
+                                disabled={holidayInfo.isHoliday}
                                 onClick={() => setStudentStatus(stu.id, btn.key)}
-                                className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
+                                className={`h-9 px-3 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
                                   active
                                     ? btn.activeClass
                                     : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
@@ -408,8 +445,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         {draft?.note ? (
                           <button
                             type="button"
+                            disabled={holidayInfo.isHoliday}
                             onClick={() => openNoteModal(stu.id, stu.fullName)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#35B4B0]/15 text-xs text-slate-700 max-w-[220px] truncate cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#35B4B0]/15 text-xs text-slate-700 max-w-[220px] truncate cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="คลิกเพื่อแก้ไขหมายเหตุ"
                           >
                             <MessageSquareText className="w-3.5 h-3.5 text-[#0C7C82] shrink-0" />
@@ -418,8 +456,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         ) : (
                           <button
                             type="button"
+                            disabled={holidayInfo.isHoliday}
                             onClick={() => openNoteModal(stu.id, stu.fullName)}
-                            className="text-xs text-slate-400 hover:text-[#0C7C82] cursor-pointer"
+                            className="text-xs text-slate-400 hover:text-[#0C7C82] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             + เพิ่มหมายเหตุ
                           </button>
@@ -428,8 +467,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <button
                           type="button"
+                          disabled={holidayInfo.isHoliday}
                           onClick={() => openNoteModal(stu.id, stu.fullName)}
-                          className="p-2 rounded-lg text-slate-500 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer"
+                          className="p-2 rounded-lg text-slate-500 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           title="แก้ไขหมายเหตุ"
                         >
                           <Pencil className="w-4 h-4" />
@@ -437,8 +477,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         {draft && (
                           <button
                             type="button"
+                            disabled={holidayInfo.isHoliday}
                             onClick={() => handleClearStudentRecord(stu.id, stu.fullName)}
-                            className="p-2 rounded-lg text-slate-500 hover:text-[#D32F2F] hover:bg-[#EF5350]/12 cursor-pointer"
+                            className="p-2 rounded-lg text-slate-500 hover:text-[#D32F2F] hover:bg-[#EF5350]/12 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             title="ลบรายการเช็คนี้"
                           >
                             <Trash2 className="w-4 h-4" />

@@ -70,6 +70,13 @@ export interface MilkRecord {
   updatedAt: string;
 }
 
+export interface Holiday {
+  id: string;
+  academicYearId: string;
+  date: string; // YYYY-MM-DD
+  name: string;
+}
+
 export interface AppDatabase {
   settings: SystemSettings;
   academicYears: AcademicYear[];
@@ -79,6 +86,7 @@ export interface AppDatabase {
   homeroomTeachers: HomeroomTeacher[];
   students: Student[];
   milkRecords: MilkRecord[];
+  holidays: Holiday[];
 }
 
 export type AuthSession =
@@ -90,6 +98,7 @@ export type AdminTab =
   | 'dashboard'
   | 'settings'
   | 'academic-years'
+  | 'calendar'
   | 'classes'
   | 'teachers'
   | 'homeroom'

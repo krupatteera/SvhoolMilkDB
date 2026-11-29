@@ -94,3 +94,50 @@ export function getDaysInMonth(year: number, monthIndexZeroBased: number): numbe
 export function buildIsoDate(year: number, monthIndexZeroBased: number, day: number): string {
   return `${year}-${String(monthIndexZeroBased + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
+
+export function isWeekendIso(isoDate: string): { isWeekend: boolean; label: string } {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+    return { isWeekend: false, label: '' };
+  }
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dayOfWeek = new Date(y, m - 1, d).getDay();
+  if (dayOfWeek === 0) return { isWeekend: true, label: 'วันอาทิตย์ (วันหยุดประจำสัปดาห์)' };
+  if (dayOfWeek === 6) return { isWeekend: true, label: 'วันเสาร์ (วันหยุดประจำสัปดาห์)' };
+  return { isWeekend: false, label: '' };
+}
+
+export function getHolidayInfo(
+  isoDate: string,
+  holidays: Array<{ date: string; name: string }>
+): { isHoliday: boolean; isWeekend: boolean; reason: string } {
+  const custom = holidays.find((h) => h.date === isoDate);
+  const weekend = isWeekendIso(isoDate);
+  if (custom && weekend.isWeekend) {
+    return { isHoliday: true, isWeekend: true, reason: `${weekend.label} / ${custom.name}` };
+  }
+  if (custom) {
+    return { isHoliday: true, isWeekend: false, reason: custom.name || 'วันหยุดพิเศษ' };
+  }
+  if (weekend.isWeekend) {
+    return { isHoliday: true, isWeekend: true, reason: weekend.label };
+  }
+  return { isHoliday: false, isWeekend: false, reason: '' };
+}
+
+export function getNearestSchoolDay(
+  startIso: string,
+  holidays: Array<{ date: string; name: string }>
+): string {
+  if (!startIso || !/^\d{4}-\d{2}-\d{2}$/.test(startIso)) return startIso;
+  const [y, m, d] = startIso.split('-').map(Number);
+  const base = new Date(y, m - 1, d);
+  for (let offset = 0; offset <= 30; offset++) {
+    const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
+    const iso = buildIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
+    if (!getHolidayInfo(iso, holidays).isHoliday) {
+      return iso;
+    }
+  }
+  return startIso;
+}
+

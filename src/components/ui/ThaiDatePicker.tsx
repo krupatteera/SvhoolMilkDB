@@ -6,15 +6,19 @@ import {
   buildIsoDate,
   formatThaiDate,
   getDaysInMonth,
+  getHolidayInfo,
   getTodayIsoDate,
   toBuddhistYear,
 } from '../../utils/thaiDate';
+import { Holiday } from '../../types';
 
 interface ThaiDatePickerProps {
   value: string; // YYYY-MM-DD
   onChange: (isoDate: string) => void;
   placeholder?: string;
   disabled?: boolean;
+  holidays?: Holiday[];
+  disableHolidays?: boolean;
   className?: string;
 }
 
@@ -23,6 +27,8 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
   onChange,
   placeholder = 'เลือกวันที่ (พ.ศ.)',
   disabled = false,
+  holidays = [],
+  disableHolidays = false,
   className = '',
 }) => {
   const [open, setOpen] = useState(false);
@@ -62,6 +68,7 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
   const daysInMonth = getDaysInMonth(viewYear, viewMonth);
   const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
   const todayIso = getTodayIsoDate();
+  const todayHolidayInfo = getHolidayInfo(todayIso, holidays);
 
   const handlePrevMonth = () => {
     if (viewMonth === 0) {
@@ -98,7 +105,7 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-[46px] z-50 w-[300px] bg-white border border-slate-200 rounded-xl shadow-xl p-3.5">
+        <div className="absolute left-0 top-[46px] z-50 w-[308px] bg-white border border-slate-200 rounded-xl shadow-xl p-3.5">
           {/* Header navigation */}
           <div className="flex items-center justify-between gap-1 mb-3">
             <button
@@ -151,7 +158,7 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
               <div
                 key={d}
                 className={`text-center text-xs font-semibold py-1 ${
-                  idx === 0 ? 'text-[#D32F2F]' : 'text-slate-500'
+                  idx === 0 || idx === 6 ? 'text-[#D32F2F]' : 'text-slate-500'
                 }`}
               >
                 {d}
@@ -169,20 +176,30 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
               const iso = buildIsoDate(viewYear, viewMonth, day);
               const isSelected = value === iso;
               const isToday = todayIso === iso;
+              const hInfo = getHolidayInfo(iso, holidays);
+              const isBlocked = disableHolidays && hInfo.isHoliday;
+
               return (
                 <button
                   key={day}
                   type="button"
+                  disabled={isBlocked}
+                  title={hInfo.isHoliday ? `วันหยุด: ${hInfo.reason}` : formatThaiDate(iso)}
                   onClick={() => {
+                    if (isBlocked) return;
                     onChange(iso);
                     setOpen(false);
                   }}
-                  className={`h-8 rounded-lg text-xs font-medium tabular-nums transition-colors cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#0C7C82] text-white font-bold shadow-sm'
+                  className={`h-8 rounded-lg text-xs font-medium tabular-nums transition-colors ${
+                    isBlocked
+                      ? 'bg-[#EF5350]/10 text-[#D32F2F]/50 line-through cursor-not-allowed'
+                      : isSelected
+                      ? 'bg-[#0C7C82] text-white font-bold shadow-sm cursor-pointer'
+                      : hInfo.isHoliday
+                      ? 'bg-[#EF5350]/12 text-[#C62828] font-semibold hover:bg-[#EF5350]/20 cursor-pointer'
                       : isToday
-                      ? 'bg-[#35B4B0]/20 text-[#0C7C82] font-bold border border-[#35B4B0]/40'
-                      : 'text-slate-700 hover:bg-slate-100'
+                      ? 'bg-[#35B4B0]/20 text-[#0C7C82] font-bold border border-[#35B4B0]/40 cursor-pointer'
+                      : 'text-slate-700 hover:bg-slate-100 cursor-pointer'
                   }`}
                 >
                   {day}
@@ -195,13 +212,15 @@ export const ThaiDatePicker: React.FC<ThaiDatePickerProps> = ({
           <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs">
             <button
               type="button"
+              disabled={disableHolidays && todayHolidayInfo.isHoliday}
               onClick={() => {
                 onChange(todayIso);
                 setOpen(false);
               }}
-              className="text-[#0C7C82] hover:underline font-semibold cursor-pointer"
+              className="text-[#0C7C82] hover:underline font-semibold cursor-pointer disabled:text-slate-400 disabled:no-underline disabled:cursor-not-allowed"
             >
               วันนี้ ({formatThaiDate(todayIso)})
+              {disableHolidays && todayHolidayInfo.isHoliday ? ' · วันหยุด' : ''}
             </button>
             {value && (
               <button

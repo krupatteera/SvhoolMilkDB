@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Printer,
   BookOpenCheck,
+  CalendarRange,
 } from 'lucide-react';
 import {
   AcademicYear,
@@ -18,6 +19,7 @@ import {
   AuthSession,
   Classroom,
   GradeLevel,
+  Holiday,
   HomeroomTeacher,
   MilkRecord,
   Student,
@@ -46,6 +48,7 @@ import {
   saveAcademicYears,
   saveClassrooms,
   saveGradeLevels,
+  saveHolidays,
   saveHomeroomTeachers,
   saveMilkRecords,
   saveSettings,
@@ -81,6 +84,11 @@ const SystemSettingsView = lazy(() =>
 const AcademicYearsView = lazy(() =>
   import('./components/admin/AcademicYearsView').then((m) => ({
     default: m.AcademicYearsView,
+  }))
+);
+const CalendarView = lazy(() =>
+  import('./components/admin/CalendarView').then((m) => ({
+    default: m.CalendarView,
   }))
 );
 const ClassesView = lazy(() =>
@@ -571,6 +579,13 @@ export default function App() {
     });
   };
 
+  const handleSaveHolidays = async (items: Holiday[]) => {
+    await runDbTask('กำลังบันทึกข้อมูลปฏิทินวันหยุด...', async (ctx) => {
+      await saveHolidays(ctx, items);
+      setDb((prev) => ({ ...prev, holidays: items }));
+    });
+  };
+
   const adminNavItems: NavItem[] = [
     {
       id: 'dashboard',
@@ -589,6 +604,12 @@ export default function App() {
       label: 'จัดการปีการศึกษา',
       shortLabel: 'ปีการศึกษา',
       icon: <CalendarDays className="w-5 h-5" />,
+    },
+    {
+      id: 'calendar',
+      label: 'ปฏิทินวันหยุด',
+      shortLabel: 'ปฏิทิน',
+      icon: <CalendarRange className="w-5 h-5" />,
     },
     {
       id: 'classes',
@@ -728,6 +749,13 @@ export default function App() {
                 academicYears={db.academicYears}
                 activeAcademicYearId={db.settings.activeAcademicYearId}
                 onSaveAcademicYears={handleSaveAcademicYears}
+              />
+            )}
+            {adminTab === 'calendar' && (
+              <CalendarView
+                academicYear={adminSelectedYear}
+                holidays={db.holidays}
+                onSaveHolidays={handleSaveHolidays}
               />
             )}
             {adminTab === 'classes' && (

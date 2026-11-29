@@ -16,7 +16,8 @@ const SCHEMAS = {
   Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password'],
   HomeroomTeachers: ['id', 'academicYearId', 'classroomId', 'teacherId'],
   Students: ['id', 'academicYearId', 'orderNo', 'fullName', 'classroomId'],
-  MilkRecords: ['id', 'academicYearId', 'date', 'classroomId', 'studentId', 'status', 'note', 'recordedBy', 'updatedAt']
+  MilkRecords: ['id', 'academicYearId', 'date', 'classroomId', 'studentId', 'status', 'note', 'recordedBy', 'updatedAt'],
+  Holidays: ['id', 'academicYearId', 'date', 'name']
 };
 
 function writeRowsAsText(sheet, rows) {

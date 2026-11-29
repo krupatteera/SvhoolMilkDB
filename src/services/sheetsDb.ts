@@ -3,6 +3,7 @@ import {
   AppDatabase,
   Classroom,
   GradeLevel,
+  Holiday,
   HomeroomTeacher,
   MilkRecord,
   MilkStatus,
@@ -44,6 +45,7 @@ export const SHEET_SCHEMAS: Record<string, string[]> = {
     'recordedBy',
     'updatedAt',
   ],
+  Holidays: ['id', 'academicYearId', 'date', 'name'],
 };
 
 export const DEFAULT_SETTINGS: SystemSettings = {
@@ -64,6 +66,7 @@ export const EMPTY_DATABASE: AppDatabase = {
   homeroomTeachers: [],
   students: [],
   milkRecords: [],
+  holidays: [],
 };
 
 export class AuthExpiredError extends Error {
@@ -175,6 +178,15 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
       updatedAt: String(r[8] || ''),
     }));
 
+  const holidays: Holiday[] = (rowsMap.Holidays || [])
+    .filter((r) => r[0])
+    .map((r) => ({
+      id: String(r[0]),
+      academicYearId: String(r[1] || ''),
+      date: String(r[2] || ''),
+      name: String(r[3] || ''),
+    }));
+
   return {
     settings,
     academicYears,
@@ -184,6 +196,7 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
     homeroomTeachers,
     students,
     milkRecords,
+    holidays,
   };
 }
 
@@ -416,6 +429,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
       'MilkRecords!A1:I100000',
+      'Holidays!A1:D5000',
     ];
     const qs = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
     const res = await fetch(
@@ -442,6 +456,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
       'MilkRecords!A1:I100000',
+      'Holidays!A1:D5000',
     ];
     const query = ranges.map((r) => `ranges=${encodeURIComponent(r)}`).join('&');
     const res = await oauthFetch(
@@ -618,6 +633,14 @@ export async function saveMilkRecords(ctx: DbConnectionContext, items: MilkRecor
   );
 }
 
+export async function saveHolidays(ctx: DbConnectionContext, items: Holiday[]) {
+  await replaceSheetValues(
+    ctx,
+    'Holidays',
+    items.map((h) => [h.id, h.academicYearId, h.date, h.name])
+  );
+}
+
 export async function resetAllDatabase(ctx: DbConnectionContext, keepAdminPin: string) {
   if (ctx.mode === 'gas' && ctx.gasUrl) {
     const res = await fetch(ctx.gasUrl, {
@@ -642,6 +665,7 @@ export async function resetAllDatabase(ctx: DbConnectionContext, keepAdminPin: s
     'HomeroomTeachers',
     'Students',
     'MilkRecords',
+    'Holidays',
   ];
 
   const batchData = [
