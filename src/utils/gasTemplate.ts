@@ -19,12 +19,13 @@ function ensureStructure(ss) {
       sheet = ss.insertSheet(name);
       sheet.getRange(1, 1, 1, SCHEMAS[name].length).setValues([SCHEMAS[name]]);
       if (name === 'Settings') {
-        sheet.getRange(2, 1, 5, 2).setValues([
+        sheet.getRange(2, 1, 6, 2).setValues([
           ['schoolName', ''],
           ['affiliation', ''],
           ['logoUrl', ''],
           ['adminPin', '000000'],
-          ['activeAcademicYearId', '']
+          ['activeAcademicYearId', ''],
+          ['gasWebAppUrl', '']
         ]);
       }
     } else if (sheet.getLastRow() === 0) {

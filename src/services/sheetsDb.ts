@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   logoUrl: '',
   adminPin: '000000',
   activeAcademicYearId: '',
+  gasWebAppUrl: '',
 };
 
 export const EMPTY_DATABASE: AppDatabase = {
@@ -91,6 +92,7 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
     logoUrl: settingsMap.get('logoUrl') || '',
     adminPin: settingsMap.get('adminPin') || '000000',
     activeAcademicYearId: settingsMap.get('activeAcademicYearId') || '',
+    gasWebAppUrl: settingsMap.get('gasWebAppUrl') || '',
   };
 
   const academicYears: AcademicYear[] = (rowsMap.AcademicYears || [])
@@ -533,6 +535,7 @@ export async function saveSettings(ctx: DbConnectionContext, settings: SystemSet
     ['logoUrl', settings.logoUrl],
     ['adminPin', settings.adminPin || '000000'],
     ['activeAcademicYearId', settings.activeAcademicYearId || ''],
+    ['gasWebAppUrl', settings.gasWebAppUrl || ctx.gasUrl || ''],
   ]);
 }
 

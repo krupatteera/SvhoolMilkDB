@@ -171,38 +171,50 @@ export default function App() {
 
   const isSyncingRef = useRef(false);
 
-  const loadWithContext = useCallback(async (ctx: DbConnectionContext) => {
-    if (isSyncingRef.current) return;
-    isSyncingRef.current = true;
-    setIsLoadingData(true);
-    setBusyMessage('กำลังโหลดข้อมูลจาก Google Sheets...');
-    try {
-      const loaded = await loadDatabase(ctx);
-      setDb(loaded);
-      setConnectionMode(ctx.mode);
-    } catch (err) {
-      if (err instanceof AuthExpiredError) {
-        clearAccessToken();
-        setConnectionMode('disconnected');
-        await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้ง');
-      } else {
-        console.error(err);
-        await showError(
-          'โหลดข้อมูลไม่สำเร็จ',
-          err instanceof Error ? err.message : 'ไม่สามารถติดต่อ Google Sheets ได้'
-        );
+  const loadWithContext = useCallback(
+    async (ctx: DbConnectionContext): Promise<AppDatabase | null> => {
+      if (isSyncingRef.current) return null;
+      isSyncingRef.current = true;
+      setIsLoadingData(true);
+      setBusyMessage('กำลังโหลดข้อมูลจาก Google Sheets...');
+      try {
+        const loaded = await loadDatabase(ctx);
+        setDb(loaded);
+        setConnectionMode(ctx.mode);
+        // If sheet Settings contains a saved gasWebAppUrl and we aren't on api/gas yet, sync it locally
+        if (loaded.settings.gasWebAppUrl && ctx.mode === 'public-ro') {
+          localStorage.setItem(GAS_URL_STORAGE_KEY, loaded.settings.gasWebAppUrl);
+          setGasUrl(loaded.settings.gasWebAppUrl);
+          setConnectionMode('gas');
+        }
+        return loaded;
+      } catch (err) {
+        if (err instanceof AuthExpiredError) {
+          clearAccessToken();
+          setConnectionMode('disconnected');
+          await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้ง');
+        } else {
+          console.error(err);
+          await showError(
+            'โหลดข้อมูลไม่สำเร็จ',
+            err instanceof Error ? err.message : 'ไม่สามารถติดต่อ Google Sheets ได้'
+          );
+        }
+        return null;
+      } finally {
+        isSyncingRef.current = false;
+        setIsLoadingData(false);
+        setBusyMessage(null);
       }
-    } finally {
-      isSyncingRef.current = false;
-      setIsLoadingData(false);
-      setBusyMessage(null);
-    }
-  }, []);
+    },
+    []
+  );
 
-  // Auto-connect on startup (NO Firebase):
+  // Auto-connect across any device on startup (NO Firebase):
   // 1) Check Vercel /api/sheets (Service Account)
-  // 2) Else use saved / env Google Apps Script URL
-  // 3) Else try direct public GViz read on Spreadsheet ID 1GZ-FXepC4BKDHtuQs3zBCfquWgYR4mc39hIQPs3fnFw
+  // 2) Else check VITE_GAS_WEBAPP_URL or saved localStorage gasUrl
+  // 3) Else read Spreadsheet ID 1GZ-FXepC4BKDHtuQs3zBCfquWgYR4mc39hIQPs3fnFw via public GViz;
+  //    if Settings.gasWebAppUrl is stored in the sheet, auto-promote this device to full 'gas' mode!
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
@@ -223,8 +235,19 @@ export default function App() {
 
         const pubData = await tryPublicReadSpreadsheet(spreadsheetId);
         if (!cancelled && pubData) {
-          setDb(pubData);
-          setConnectionMode('public-ro');
+          const syncedGasUrl = pubData.settings.gasWebAppUrl?.trim();
+          if (syncedGasUrl) {
+            localStorage.setItem(GAS_URL_STORAGE_KEY, syncedGasUrl);
+            setGasUrl(syncedGasUrl);
+            await loadWithContext({
+              mode: 'gas',
+              spreadsheetId,
+              gasUrl: syncedGasUrl,
+            });
+          } else {
+            setDb(pubData);
+            setConnectionMode('public-ro');
+          }
         }
       } finally {
         if (!cancelled) setIsLoadingData(false);
@@ -242,8 +265,22 @@ export default function App() {
     localStorage.setItem(GAS_URL_STORAGE_KEY, newGasUrl);
     setSpreadsheetId(sheetId);
     setGasUrl(newGasUrl);
-    await loadWithContext({ mode: 'gas', spreadsheetId: sheetId, gasUrl: newGasUrl });
-    await showSuccess('เชื่อมต่อ Google Sheets สำเร็จ');
+    const ctx: DbConnectionContext = { mode: 'gas', spreadsheetId: sheetId, gasUrl: newGasUrl };
+    const loaded = await loadWithContext(ctx);
+    // Persist gasWebAppUrl inside the Google Sheet Settings tab so other devices auto-connect
+    if (loaded && loaded.settings.gasWebAppUrl !== newGasUrl) {
+      const updatedSettings: SystemSettings = {
+        ...loaded.settings,
+        gasWebAppUrl: newGasUrl,
+      };
+      try {
+        await saveSettings(ctx, updatedSettings);
+        setDb((prev) => ({ ...prev, settings: updatedSettings }));
+      } catch (err) {
+        console.error('Failed to persist gasWebAppUrl to Settings:', err);
+      }
+    }
+    await showSuccess('เชื่อมต่อ Google Sheets สำเร็จ', 'บันทึกการเชื่อมต่อเรียบร้อยแล้ว');
   };
 
   const handleConnectOAuth = async (sheetId?: string, customClientId?: string) => {
@@ -289,11 +326,18 @@ export default function App() {
 
   const ensureReadable = async (): Promise<boolean> => {
     if (connectionMode !== 'disconnected') return true;
-    // Try public read once before asking user
-    setBusyMessage('กำลังตรวจสอบการเชื่อมต่อ Google Sheets...');
+    setBusyMessage('กำลังดึงข้อมูลจากฐานข้อมูล...');
     try {
       const pub = await tryPublicReadSpreadsheet(spreadsheetId);
       if (pub) {
+        const syncedGasUrl = pub.settings.gasWebAppUrl?.trim();
+        if (syncedGasUrl) {
+          localStorage.setItem(GAS_URL_STORAGE_KEY, syncedGasUrl);
+          setGasUrl(syncedGasUrl);
+          setBusyMessage(null);
+          await loadWithContext({ mode: 'gas', spreadsheetId, gasUrl: syncedGasUrl });
+          return true;
+        }
         setDb(pub);
         setConnectionMode('public-ro');
         return true;
@@ -301,7 +345,10 @@ export default function App() {
     } finally {
       setBusyMessage(null);
     }
-    setConnectModalOpen(true);
+    await showWarning(
+      'ยังไม่ได้เชื่อมต่อฐานข้อมูล Google Sheets',
+      'กรุณาเข้าสู่ระบบผู้ดูแลระบบ (มุมล่างขวา) เพื่อไปที่เมนูตั้งค่าระบบและเชื่อมต่อ Google Sheets'
+    );
     return false;
   };
 
@@ -314,9 +361,14 @@ export default function App() {
     }
     await showWarning(
       'ยังไม่ได้เชื่อมต่อสิทธิ์แก้ไข Google Sheets',
-      'กรุณาเชื่อมต่อผ่าน Google Apps Script Web App หรือ Google OAuth เพื่อบันทึกข้อมูล'
+      session?.role === 'admin'
+        ? 'กรุณากดปุ่ม "เชื่อมต่อ Google Sheets" ในเมนูตั้งค่าระบบก่อนบันทึกข้อมูล'
+        : 'กรุณาแจ้งผู้ดูแลระบบตั้งค่าการเชื่อมต่อ Google Sheets ในเมนูตั้งค่าระบบ'
     );
-    setConnectModalOpen(true);
+    if (session?.role === 'admin') {
+      setAdminTab('settings');
+      setConnectModalOpen(true);
+    }
     return null;
   };
 
@@ -338,7 +390,7 @@ export default function App() {
       if (err instanceof AuthExpiredError) {
         clearAccessToken();
         setConnectionMode('disconnected');
-        await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้ง');
+        await showWarning('เซสชัน Google หมดอายุ', 'กรุณาเชื่อมต่อ Google Sheets ใหม่อีกครั้งในเมนูตั้งค่าระบบ');
       } else {
         console.error(err);
         await showError(
@@ -380,8 +432,9 @@ export default function App() {
     await showSuccess(`ยินดีต้อนรับ คุณครู${matched.fullName}`);
   };
 
-  const handleOpenAdminModal = async () => {
-    await ensureReadable();
+  const handleOpenAdminModal = () => {
+    // Allow opening Admin PIN directly even before Google Sheets is configured,
+    // so Admin can log in and configure Google Sheets inside Settings.
     setAdminPinModalOpen(true);
   };
 
@@ -391,7 +444,10 @@ export default function App() {
       return false;
     }
     setAdminPinModalOpen(false);
-    setAdminTab('dashboard');
+    // If not connected yet, guide Admin directly to System Settings
+    const writable =
+      connectionMode === 'api' || connectionMode === 'gas' || connectionMode === 'oauth';
+    setAdminTab(writable ? 'dashboard' : 'settings');
     setSession({ role: 'admin', name: 'ผู้ดูแลระบบ' });
     await showSuccess('เข้าสู่ระบบผู้ดูแลระบบสำเร็จ');
     return true;
@@ -407,8 +463,12 @@ export default function App() {
   // --- Persistence Handlers ---
   const handleUpdateSettings = async (newSettings: SystemSettings) => {
     await runDbTask('กำลังบันทึกการตั้งค่าระบบ...', async (ctx) => {
-      await saveSettings(ctx, newSettings);
-      setDb((prev) => ({ ...prev, settings: newSettings }));
+      const withGas = {
+        ...newSettings,
+        gasWebAppUrl: newSettings.gasWebAppUrl || gasUrl || ctx.gasUrl || '',
+      };
+      await saveSettings(ctx, withGas);
+      setDb((prev) => ({ ...prev, settings: withGas }));
     });
   };
 
@@ -430,9 +490,18 @@ export default function App() {
       async (ctx) => {
         const pin = db.settings.adminPin || '000000';
         await resetAllDatabase(ctx, pin);
+        const preservedGas = gasUrl || db.settings.gasWebAppUrl || '';
+        const freshSettings: SystemSettings = {
+          ...EMPTY_DATABASE.settings,
+          adminPin: pin,
+          gasWebAppUrl: preservedGas,
+        };
+        if (preservedGas) {
+          await saveSettings(ctx, freshSettings);
+        }
         setDb({
           ...EMPTY_DATABASE,
-          settings: { ...EMPTY_DATABASE.settings, adminPin: pin },
+          settings: freshSettings,
         });
         setSelectedAdminYearId('');
       },
@@ -601,13 +670,8 @@ export default function App() {
         <>
           <LoginScreen
             settings={db.settings}
-            connectionMode={connectionMode}
-            spreadsheetId={spreadsheetId}
             isLoadingData={isLoadingData}
             activeYearName={activeAcademicYear?.name}
-            onGoogleSignIn={() => handleConnectOAuth(spreadsheetId)}
-            onOpenConnectModal={() => setConnectModalOpen(true)}
-            onRefreshData={handleRefresh}
             onTeacherLogin={handleTeacherLogin}
             onOpenAdminModal={handleOpenAdminModal}
           />
@@ -650,8 +714,11 @@ export default function App() {
               <SystemSettingsView
                 settings={db.settings}
                 spreadsheetId={spreadsheetId}
+                gasUrl={gasUrl}
+                connectionMode={connectionMode}
                 onUpdateSettings={handleUpdateSettings}
                 onChangeSpreadsheet={handleChangeSpreadsheet}
+                onOpenConnectModal={() => setConnectModalOpen(true)}
                 onResetAllData={handleResetAllData}
               />
             )}

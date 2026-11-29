@@ -7,25 +7,42 @@ import {
   Image as ImageIcon,
   Database,
   Building2,
+  Settings2,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 import { SystemSettings } from '../../types';
 import { confirmAction, confirmDelete, showError, showWarning } from '../../utils/swal';
 import { AdminPinModal } from './AdminPinModal';
-import { extractSpreadsheetId } from '../../services/sheetsDb';
+import { DbConnectionMode, extractSpreadsheetId } from '../../services/sheetsDb';
 
 interface SystemSettingsViewProps {
   settings: SystemSettings;
   spreadsheetId: string;
+  gasUrl: string;
+  connectionMode: DbConnectionMode;
   onUpdateSettings: (newSettings: SystemSettings) => Promise<void>;
   onChangeSpreadsheet: (newId: string) => Promise<void>;
+  onOpenConnectModal: () => void;
   onResetAllData: () => Promise<void>;
 }
+
+const MODE_LABELS: Record<DbConnectionMode, string> = {
+  api: 'เชื่อมต่อตรง (Server API)',
+  gas: 'เชื่อมต่อตรง (Google Apps Script)',
+  oauth: 'เชื่อมต่อแล้ว (Google OAuth)',
+  'public-ro': 'อ่านข้อมูลสาธารณะ (ยังไม่มีสิทธิ์เขียน)',
+  disconnected: 'ยังไม่ได้เชื่อมต่อฐานข้อมูล',
+};
 
 export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   settings,
   spreadsheetId,
+  gasUrl,
+  connectionMode,
   onUpdateSettings,
   onChangeSpreadsheet,
+  onOpenConnectModal,
   onResetAllData,
 }) => {
   const [schoolName, setSchoolName] = useState(settings.schoolName);
@@ -50,6 +67,9 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
   useEffect(() => {
     setSheetInput(spreadsheetId);
   }, [spreadsheetId]);
+
+  const isConnected =
+    connectionMode === 'api' || connectionMode === 'gas' || connectionMode === 'oauth';
 
   const handleSaveSchoolInfo = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -129,6 +149,106 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
 
   return (
     <div className="space-y-6 max-w-5xl">
+      {/* Google Sheets Connection Panel (Moved from Login Screen to Admin Settings) */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-slate-100 bg-[#F8FCFC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Database className="w-5 h-5 text-[#0C7C82]" />
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                การเชื่อมต่อฐานข้อมูล Google Sheets
+              </h2>
+              <p className="text-xs text-slate-500">
+                ตั้งค่าครั้งเดียวที่ผู้ดูแลระบบ เมื่อบันทึกแล้วเครื่องอื่นจะเชื่อมต่ออัตโนมัติทันที
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {isConnected ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#26A69A]/15 text-[#0C7C82] text-xs font-bold">
+                <CheckCircle2 className="w-4 h-4" />
+                {MODE_LABELS[connectionMode]}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#FFCA28]/20 text-[#9A6B00] text-xs font-bold">
+                <AlertCircle className="w-4 h-4" />
+                {MODE_LABELS[connectionMode]}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="p-6 space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-4 rounded-xl bg-[#F8FCFC] border border-slate-200">
+            <div className="space-y-1 min-w-0">
+              <div className="text-xs font-semibold text-slate-500">
+                Google Sheets ID ที่ใช้งานอยู่
+              </div>
+              <div className="text-sm font-bold text-slate-900 font-mono-num break-all">
+                {spreadsheetId}
+              </div>
+              {gasUrl && (
+                <div className="text-xs text-[#0C7C82] truncate">
+                  Apps Script: {gasUrl}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {spreadsheetId && (
+                <a
+                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-10 px-3.5 rounded-lg border border-slate-200 bg-white hover:border-[#0C7C82] text-slate-700 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <span>เปิดชีต</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={onOpenConnectModal}
+                className="h-10 px-4 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Settings2 className="w-4 h-4" />
+                <span>{isConnected ? 'ตั้งค่า / เปลี่ยนการเชื่อมต่อ' : 'เชื่อมต่อ Google Sheets'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+            <strong>วิธีทำให้เปิดเครื่องอื่นแล้วไม่ต้องเชื่อมต่อใหม่:</strong>{' '}
+            เมื่อบันทึก Web App URL ของ Apps Script แล้ว ระบบจะบันทึกลิงก์ไว้ในแท็บ{' '}
+            <code>Settings</code> ของ Google Sheet ให้อัตโนมัติ (แนะนำให้ตั้งแชร์ Google Sheet แบบ{' '}
+            <strong>"ทุกคนที่มีลิงก์สามารถดูได้ (Viewer)"</strong> หรือกำหนดตัวแปร{' '}
+            <code>VITE_GAS_WEBAPP_URL</code> ใน Vercel) เพื่อให้ครูหรือเครื่องอื่นเชื่อมต่ออัตโนมัติทันทีโดยไม่ต้องตั้งค่าซ้ำ
+          </div>
+
+          <form onSubmit={handleConnectSheet} className="flex flex-col sm:flex-row gap-2.5 items-end">
+            <div className="flex-1 w-full">
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                เปลี่ยน Google Sheets ID หรือ URL
+              </label>
+              <input
+                type="text"
+                value={sheetInput}
+                onChange={(e) => setSheetInput(e.target.value)}
+                placeholder="วาง Spreadsheet ID หรือลิงก์ Google Sheets"
+                className="w-full h-10 px-3 border border-slate-200 rounded-lg text-xs font-mono-num focus:outline-none focus:border-[#0C7C82]"
+              />
+            </div>
+            <button
+              type="submit"
+              className="h-10 px-4 rounded-lg border border-[#0C7C82] text-[#0C7C82] hover:bg-[#0C7C82] hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            >
+              สลับใช้ชีตนี้
+            </button>
+          </form>
+        </div>
+      </div>
+
       {/* School Profile Settings */}
       <form
         onSubmit={handleSaveSchoolInfo}
@@ -189,7 +309,6 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Optional Logo Preview */}
           <div className="md:col-span-4 flex flex-col items-center justify-center bg-[#F8FCFC] border border-slate-200 rounded-xl p-4">
             <span className="text-xs font-semibold text-slate-500 mb-3">ตัวอย่างโลโก้โรงเรียน</span>
             <div className="w-28 h-28 rounded-2xl bg-white border border-slate-200 p-2 flex items-center justify-center overflow-hidden">
@@ -222,9 +341,8 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
         </div>
       </form>
 
-      {/* Change Admin PIN & Google Sheets Connection */}
+      {/* Change Admin PIN & Reset All Data */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Admin PIN */}
         <form
           onSubmit={handleChangePin}
           className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col justify-between"
@@ -298,63 +416,14 @@ export const SystemSettingsView: React.FC<SystemSettingsViewProps> = ({
           </div>
         </form>
 
-        {/* Google Sheets Link + Danger Reset */}
-        <div className="space-y-6">
-          <form
-            onSubmit={handleConnectSheet}
-            className="bg-white border border-slate-200 rounded-xl overflow-hidden"
-          >
-            <div className="px-6 py-4 border-b border-slate-100 bg-[#F8FCFC] flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <Database className="w-5 h-5 text-[#26A69A]" />
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">ฐานข้อมูล Google Sheets</h2>
-                  <p className="text-xs text-slate-500">สเปรดชีตที่เชื่อมต่ออยู่ในปัจจุบัน</p>
-                </div>
-              </div>
-              {spreadsheetId && (
-                <a
-                  href={`https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs font-semibold text-[#0C7C82] hover:underline flex items-center gap-1 whitespace-nowrap"
-                >
-                  เปิดไฟล์ชีต
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-            </div>
-
-            <div className="p-5 space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Spreadsheet ID หรือ URL
-                </label>
-                <input
-                  type="text"
-                  value={sheetInput}
-                  onChange={(e) => setSheetInput(e.target.value)}
-                  placeholder="วาง Spreadsheet ID หรือลิงก์ Google Sheets"
-                  className="w-full h-10 px-3 border border-slate-200 rounded-lg text-xs font-mono-num focus:outline-none focus:border-[#0C7C82]"
-                />
-              </div>
-              <button
-                type="submit"
-                className="h-9 px-4 rounded-lg border border-[#0C7C82] text-[#0C7C82] hover:bg-[#0C7C82] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
-              >
-                เชื่อมต่อไฟล์นี้
-              </button>
-            </div>
-          </form>
-
-          {/* Delete All Data */}
-          <div className="bg-white border border-[#EF5350]/40 rounded-xl p-5 flex items-center justify-between gap-4">
-            <div>
-              <h3 className="text-sm font-bold text-[#D32F2F]">ลบข้อมูลทั้งหมดในระบบ</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                ล้างข้อมูลทั้งหมดใน Google Sheets (ต้องยืนยันด้วยรหัสผู้ดูแลระบบ)
-              </p>
-            </div>
+        <div className="bg-white border border-[#EF5350]/40 rounded-xl p-6 flex flex-col justify-between gap-4">
+          <div>
+            <h3 className="text-base font-bold text-[#D32F2F]">ลบข้อมูลทั้งหมดในระบบ</h3>
+            <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+              ล้างข้อมูลปีการศึกษา ชั้นเรียน ห้องเรียน ครู นักเรียน และประวัติการดื่มนมทั้งหมดใน Google Sheets (ต้องยืนยันรหัส PIN ผู้ดูแลระบบ 6 หลักก่อนลบ)
+            </p>
+          </div>
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => setShowPinForReset(true)}

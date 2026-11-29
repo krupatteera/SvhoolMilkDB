@@ -6,6 +6,7 @@ export interface SystemSettings {
   logoUrl: string;
   adminPin: string;
   activeAcademicYearId: string;
+  gasWebAppUrl?: string;
 }
 
 export interface AcademicYear {
