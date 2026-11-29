@@ -31,6 +31,7 @@ import {
   initAuth,
   getAccessToken,
   clearAccessToken,
+  GoogleAuthError,
 } from './services/googleAuth';
 import {
   AuthExpiredError,
@@ -212,10 +213,20 @@ export default function App() {
       }
       return null;
     } catch (err) {
-      await showError(
-        'เชื่อมต่อ Google ไม่สำเร็จ',
-        err instanceof Error ? err.message : 'กรุณาลองใหม่อีกครั้ง'
-      );
+      if (err instanceof GoogleAuthError && err.helpHtml) {
+        await Swal.fire({
+          icon: 'error',
+          title: 'เชื่อมต่อ Google ไม่สำเร็จ',
+          html: err.helpHtml,
+          confirmButtonText: 'รับทราบ',
+          confirmButtonColor: '#0C7C82',
+        });
+      } else {
+        await showError(
+          'เชื่อมต่อ Google ไม่สำเร็จ',
+          err instanceof Error ? err.message : 'กรุณาลองใหม่อีกครั้ง'
+        );
+      }
       return null;
     } finally {
       setBusyMessage(null);
