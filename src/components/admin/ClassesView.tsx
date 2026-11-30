@@ -1,7 +1,17 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Pencil, Trash2, Layers, DoorOpen } from 'lucide-react';
+import {
+  Plus,
+  Pencil,
+  Trash2,
+  Layers,
+  DoorOpen,
+  ArrowUp,
+  ArrowDown,
+  ListOrdered,
+} from 'lucide-react';
 import { AcademicYear, Classroom, GradeLevel } from '../../types';
 import { confirmDelete, showWarning } from '../../utils/swal';
+import { sortClassrooms, sortGradeLevels } from '../../utils/sort';
 import { Modal } from '../ui/Modal';
 import { generateId } from '../../services/sheetsDb';
 
@@ -33,22 +43,24 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
   const [editingRoom, setEditingRoom] = useState<Classroom | null>(null);
   const [selectedGradeId, setSelectedGradeId] = useState('');
   const [roomCountOrNumber, setRoomCountOrNumber] = useState('1');
+  const [roomSort, setRoomSort] = useState(1);
+
+  // Quick Order Edit Modal (shared for Tab 1 & Tab 2)
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const [orderTarget, setOrderTarget] = useState<
+    { type: 'grade'; item: GradeLevel } | { type: 'room'; item: Classroom } | null
+  >(null);
+  const [newOrderValue, setNewOrderValue] = useState(1);
 
   const yearId = academicYear?.id || '';
 
   const yearGrades = useMemo(
-    () =>
-      gradeLevels
-        .filter((g) => g.academicYearId === yearId)
-        .sort((a, b) => a.sortOrder - b.sortOrder),
+    () => sortGradeLevels(gradeLevels.filter((g) => g.academicYearId === yearId)),
     [gradeLevels, yearId]
   );
 
   const yearRooms = useMemo(
-    () =>
-      classrooms
-        .filter((c) => c.academicYearId === yearId)
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th')),
+    () => sortClassrooms(classrooms.filter((c) => c.academicYearId === yearId)),
     [classrooms, yearId]
   );
 
@@ -62,16 +74,17 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
 
   // --- Tab 1: Grade Levels ---
   const openAddGrade = () => {
+    const maxSort = yearGrades.reduce((m, g, idx) => Math.max(m, g.sortOrder || idx + 1), 0);
     setEditingGrade(null);
     setGradeName('');
-    setGradeSort(yearGrades.length + 1);
+    setGradeSort(maxSort + 1);
     setGradeModalOpen(true);
   };
 
-  const openEditGrade = (g: GradeLevel) => {
+  const openEditGrade = (g: GradeLevel, fallbackOrder: number) => {
     setEditingGrade(g);
     setGradeName(g.name);
-    setGradeSort(g.sortOrder);
+    setGradeSort(g.sortOrder > 0 ? g.sortOrder : fallbackOrder);
     setGradeModalOpen(true);
   };
 
@@ -86,28 +99,48 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     let updatedGrades: GradeLevel[];
     if (editingGrade) {
       updatedGrades = gradeLevels.map((g) =>
-        g.id === editingGrade.id ? { ...g, name: trimmed, sortOrder: gradeSort } : g
+        g.id === editingGrade.id
+          ? { ...g, name: trimmed, sortOrder: Number(gradeSort) || 1 }
+          : g
       );
-      // Also update displayName of linked classrooms if grade name changed
       const updatedRooms = classrooms.map((c) =>
-        c.gradeLevelId === editingGrade.id
+        c.academicYearId === yearId && c.gradeLevelId === editingGrade.id
           ? { ...c, displayName: `${trimmed}/${c.roomNumber}` }
           : c
       );
       setGradeModalOpen(false);
       await onSaveGradeLevels(updatedGrades);
-      await onSaveClassrooms(updatedRooms);
+      if (editingGrade.name !== trimmed) {
+        await onSaveClassrooms(updatedRooms);
+      }
     } else {
       const newGrade: GradeLevel = {
         id: generateId('gr'),
         academicYearId: yearId,
         name: trimmed,
-        sortOrder: gradeSort,
+        sortOrder: Number(gradeSort) || yearGrades.length + 1,
       };
       updatedGrades = [...gradeLevels, newGrade];
       setGradeModalOpen(false);
       await onSaveGradeLevels(updatedGrades);
     }
+  };
+
+  const handleMoveGrade = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= yearGrades.length) return;
+
+    const reordered = [...yearGrades];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    const orderMap = new Map(reordered.map((g, i) => [g.id, i + 1]));
+    const updated = gradeLevels.map((g) =>
+      g.academicYearId === yearId && orderMap.has(g.id)
+        ? { ...g, sortOrder: orderMap.get(g.id)! }
+        : g
+    );
+    await onSaveGradeLevels(updated);
   };
 
   const handleDeleteGrade = async (g: GradeLevel) => {
@@ -122,7 +155,9 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
 
     await onSaveGradeLevels(gradeLevels.filter((item) => item.id !== g.id));
     if (linkedCount > 0) {
-      await onSaveClassrooms(classrooms.filter((r) => r.gradeLevelId !== g.id));
+      await onSaveClassrooms(
+        classrooms.filter((r) => !(r.academicYearId === yearId && r.gradeLevelId === g.id))
+      );
     }
   };
 
@@ -132,16 +167,19 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
       showWarning('ยังไม่มีข้อมูลชั้นเรียน', 'กรุณาเพิ่มชั้นเรียนใน Tab 1 ก่อนเพิ่มห้องเรียน');
       return;
     }
+    const maxSort = yearRooms.reduce((m, r, idx) => Math.max(m, r.sortOrder || idx + 1), 0);
     setEditingRoom(null);
     setSelectedGradeId(yearGrades[0].id);
     setRoomCountOrNumber('1');
+    setRoomSort(maxSort + 1);
     setRoomModalOpen(true);
   };
 
-  const openEditRoom = (room: Classroom) => {
+  const openEditRoom = (room: Classroom, fallbackOrder: number) => {
     setEditingRoom(room);
     setSelectedGradeId(room.gradeLevelId);
     setRoomCountOrNumber(room.roomNumber);
+    setRoomSort(room.sortOrder > 0 ? room.sortOrder : fallbackOrder);
     setRoomModalOpen(true);
   };
 
@@ -162,20 +200,25 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
       const displayName = `${grade.name}/${val}`;
       const updated = classrooms.map((c) =>
         c.id === editingRoom.id
-          ? { ...c, gradeLevelId: grade.id, roomNumber: val, displayName }
+          ? {
+              ...c,
+              gradeLevelId: grade.id,
+              roomNumber: val,
+              displayName,
+              sortOrder: Number(roomSort) || 1,
+            }
           : c
       );
       setRoomModalOpen(false);
       await onSaveClassrooms(updated);
     } else {
-      // Support entering single room number OR total rooms (e.g. if user enters "3", check if they want room 3 or 3 rooms? Let's support clear room number OR comma/range, OR better: if user enters a number N like 3 and no rooms exist yet, create rooms 1..N OR let user choose! Let's provide a mode or clear label: "จำนวนห้อง หรือ เลขห้อง")
-      // Let's keep it exact to prompt: "โดยดึงข้อมูลจาก Tab 1 ชั้นเรียน แล้วมาเพิ่มจำนวนห้องจากชั้นเรียน เพื่อแสดงผลข้อมูล เช่น ชั้นเรียน = ป.1 ห้องเรียน = 1 จะแสดงผลเป็น ป.1/1"
-      // Let's create room `grade.name/val` directly, and if they type e.g. `1-3` support creating 1, 2, 3 too!
       const newRooms: Classroom[] = [];
+      const baseSort = Number(roomSort) || yearRooms.length + 1;
       const rangeMatch = val.match(/^(\d+)\s*-\s*(\d+)$/);
       if (rangeMatch) {
         const start = Number(rangeMatch[1]);
         const end = Number(rangeMatch[2]);
+        let offset = 0;
         for (let r = start; r <= end; r++) {
           const roomStr = String(r);
           const exists = yearRooms.some(
@@ -188,7 +231,9 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
               gradeLevelId: grade.id,
               roomNumber: roomStr,
               displayName: `${grade.name}/${roomStr}`,
+              sortOrder: baseSort + offset,
             });
+            offset += 1;
           }
         }
       } else {
@@ -205,6 +250,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
           gradeLevelId: grade.id,
           roomNumber: val,
           displayName: `${grade.name}/${val}`,
+          sortOrder: baseSort,
         });
       }
 
@@ -218,6 +264,23 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     }
   };
 
+  const handleMoveRoom = async (index: number, direction: -1 | 1) => {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= yearRooms.length) return;
+
+    const reordered = [...yearRooms];
+    const [moved] = reordered.splice(index, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    const orderMap = new Map(reordered.map((r, i) => [r.id, i + 1]));
+    const updated = classrooms.map((c) =>
+      c.academicYearId === yearId && orderMap.has(c.id)
+        ? { ...c, sortOrder: orderMap.get(c.id)! }
+        : c
+    );
+    await onSaveClassrooms(updated);
+  };
+
   const handleDeleteRoom = async (room: Classroom) => {
     const ok = await confirmDelete(
       `ลบห้องเรียน ${room.displayName}?`,
@@ -225,6 +288,38 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     );
     if (!ok) return;
     await onSaveClassrooms(classrooms.filter((c) => c.id !== room.id));
+  };
+
+  // --- Shared Quick Order Edit Modal ---
+  const openGradeOrderModal = (g: GradeLevel, fallbackOrder: number) => {
+    setOrderTarget({ type: 'grade', item: g });
+    setNewOrderValue(g.sortOrder > 0 ? g.sortOrder : fallbackOrder);
+    setOrderModalOpen(true);
+  };
+
+  const openRoomOrderModal = (room: Classroom, fallbackOrder: number) => {
+    setOrderTarget({ type: 'room', item: room });
+    setNewOrderValue(room.sortOrder > 0 ? room.sortOrder : fallbackOrder);
+    setOrderModalOpen(true);
+  };
+
+  const handleSaveQuickOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderTarget) return;
+    const nextOrder = Math.max(1, Number(newOrderValue) || 1);
+
+    setOrderModalOpen(false);
+    if (orderTarget.type === 'grade') {
+      const updated = gradeLevels.map((g) =>
+        g.id === orderTarget.item.id ? { ...g, sortOrder: nextOrder } : g
+      );
+      await onSaveGradeLevels(updated);
+    } else {
+      const updated = classrooms.map((c) =>
+        c.id === orderTarget.item.id ? { ...c, sortOrder: nextOrder } : c
+      );
+      await onSaveClassrooms(updated);
+    }
   };
 
   return (
@@ -236,7 +331,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             จัดการชั้นเรียนและห้องเรียน · ปีการศึกษา {academicYear.name}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            เพิ่มชั้นเรียนใน Tab 1 จากนั้นเพิ่มห้องเรียนใน Tab 2 เพื่อแสดงผลเป็น เช่น ป.1/1
+            เพิ่มชั้นเรียนใน Tab 1 จากนั้นเพิ่มห้องเรียนใน Tab 2 และจัดเรียงลำดับการแสดงผลได้ทั้งสองแท็บ
           </p>
         </div>
 
@@ -272,7 +367,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
       {activeTab === 'grades' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">รายการชั้นเรียน</h3>
+            <h3 className="text-sm font-bold text-slate-900">รายการชั้นเรียน (คลิกลำดับหรือลูกศรเพื่อจัดเรียง)</h3>
             <button
               type="button"
               onClick={openAddGrade}
@@ -286,7 +381,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             <table className="w-full text-sm text-left">
               <thead className="bg-[#F8FCFC] text-slate-600 text-xs border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 font-semibold w-24">ลำดับ</th>
+                  <th className="px-4 py-3 font-semibold w-40">ลำดับที่</th>
                   <th className="px-4 py-3 font-semibold">ชื่อชั้นเรียน</th>
                   <th className="px-4 py-3 font-semibold text-right">จำนวนห้อง</th>
                   <th className="px-4 py-3 font-semibold text-right">จัดการ</th>
@@ -302,9 +397,40 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                 ) : (
                   yearGrades.map((g, idx) => {
                     const roomCount = yearRooms.filter((r) => r.gradeLevelId === g.id).length;
+                    const displayOrder = g.sortOrder > 0 ? g.sortOrder : idx + 1;
                     return (
                       <tr key={g.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 tabular-nums text-slate-500">{idx + 1}</td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openGradeOrderModal(g, idx + 1)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-[#35B4B0]/20 text-slate-700 hover:text-[#0C7C82] text-xs font-bold transition-colors cursor-pointer"
+                              title="คลิกเพื่อแก้ไขลำดับที่"
+                            >
+                              <span>{displayOrder}</span>
+                              <ListOrdered className="w-3 h-3 opacity-60" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveGrade(idx, -1)}
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-[#0C7C82] hover:border-[#0C7C82] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                              title="เลื่อนขึ้น"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === yearGrades.length - 1}
+                              onClick={() => handleMoveGrade(idx, 1)}
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-[#0C7C82] hover:border-[#0C7C82] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                              title="เลื่อนลง"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
                         <td className="px-4 py-3 font-bold text-slate-900">{g.name}</td>
                         <td className="px-4 py-3 text-right tabular-nums text-slate-600">
                           {roomCount} ห้อง
@@ -312,7 +438,15 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => openEditGrade(g)}
+                            onClick={() => openGradeOrderModal(g, idx + 1)}
+                            className="p-2 rounded-lg text-slate-500 hover:text-[#0288D1] hover:bg-[#0288D1]/10 cursor-pointer"
+                            title="แก้ไขลำดับที่"
+                          >
+                            <ListOrdered className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditGrade(g, idx + 1)}
                             className="p-2 rounded-lg text-slate-600 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer"
                             title="แก้ไข"
                           >
@@ -341,7 +475,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
       {activeTab === 'rooms' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">รายการห้องเรียน</h3>
+            <h3 className="text-sm font-bold text-slate-900">รายการห้องเรียน (คลิกลำดับหรือลูกศรเพื่อจัดเรียง)</h3>
             <button
               type="button"
               onClick={openAddRoom}
@@ -355,7 +489,7 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
             <table className="w-full text-sm text-left">
               <thead className="bg-[#F8FCFC] text-slate-600 text-xs border-b border-slate-200">
                 <tr>
-                  <th className="px-4 py-3 font-semibold w-24">ลำดับ</th>
+                  <th className="px-4 py-3 font-semibold w-40">ลำดับที่</th>
                   <th className="px-4 py-3 font-semibold">ชั้นเรียน</th>
                   <th className="px-4 py-3 font-semibold">ห้องเรียน</th>
                   <th className="px-4 py-3 font-semibold">การแสดงผล</th>
@@ -372,9 +506,40 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                 ) : (
                   yearRooms.map((room, idx) => {
                     const grade = yearGrades.find((g) => g.id === room.gradeLevelId);
+                    const displayOrder = room.sortOrder > 0 ? room.sortOrder : idx + 1;
                     return (
                       <tr key={room.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 tabular-nums text-slate-500">{idx + 1}</td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => openRoomOrderModal(room, idx + 1)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-[#35B4B0]/20 text-slate-700 hover:text-[#0C7C82] text-xs font-bold transition-colors cursor-pointer"
+                              title="คลิกเพื่อแก้ไขลำดับที่"
+                            >
+                              <span>{displayOrder}</span>
+                              <ListOrdered className="w-3 h-3 opacity-60" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleMoveRoom(idx, -1)}
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-[#0C7C82] hover:border-[#0C7C82] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                              title="เลื่อนขึ้น"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === yearRooms.length - 1}
+                              onClick={() => handleMoveRoom(idx, 1)}
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-[#0C7C82] hover:border-[#0C7C82] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                              title="เลื่อนลง"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
                         <td className="px-4 py-3 text-slate-700">{grade?.name || '-'}</td>
                         <td className="px-4 py-3 tabular-nums text-slate-700">{room.roomNumber}</td>
                         <td className="px-4 py-3">
@@ -385,7 +550,15 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <button
                             type="button"
-                            onClick={() => openEditRoom(room)}
+                            onClick={() => openRoomOrderModal(room, idx + 1)}
+                            className="p-2 rounded-lg text-slate-500 hover:text-[#0288D1] hover:bg-[#0288D1]/10 cursor-pointer"
+                            title="แก้ไขลำดับที่"
+                          >
+                            <ListOrdered className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditRoom(room, idx + 1)}
                             className="p-2 rounded-lg text-slate-600 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer"
                             title="แก้ไข"
                           >
@@ -501,6 +674,16 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
               </p>
             )}
           </div>
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1.5">ลำดับการแสดงผล</label>
+            <input
+              type="number"
+              min={1}
+              value={roomSort}
+              onChange={(e) => setRoomSort(Number(e.target.value) || 1)}
+              className="w-full h-10 px-3.5 border border-slate-200 rounded-lg text-sm tabular-nums focus:outline-none focus:border-[#0C7C82]"
+            />
+          </div>
           <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
             <button
               type="button"
@@ -514,6 +697,52 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
               className="h-10 px-5 rounded-lg bg-[#0C7C82] text-white text-sm font-semibold cursor-pointer"
             >
               บันทึก
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Quick Order Edit Modal */}
+      <Modal
+        open={orderModalOpen}
+        onClose={() => setOrderModalOpen(false)}
+        title={orderTarget?.type === 'grade' ? 'แก้ไขลำดับชั้นเรียน' : 'แก้ไขลำดับห้องเรียน'}
+        subtitle={
+          orderTarget?.type === 'grade'
+            ? orderTarget.item.name
+            : orderTarget?.type === 'room'
+            ? orderTarget.item.displayName
+            : ''
+        }
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleSaveQuickOrder} className="space-y-4">
+          <div>
+            <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+              ลำดับที่ใหม่
+            </label>
+            <input
+              type="number"
+              min={1}
+              value={newOrderValue}
+              onChange={(e) => setNewOrderValue(Number(e.target.value) || 1)}
+              className="w-full h-10 px-3.5 border border-slate-200 rounded-lg text-sm tabular-nums focus:outline-none focus:border-[#0C7C82]"
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setOrderModalOpen(false)}
+              className="h-9 px-4 rounded-lg border border-slate-200 text-slate-600 text-xs font-semibold cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              className="h-9 px-4 rounded-lg bg-[#0C7C82] text-white text-xs font-semibold cursor-pointer"
+            >
+              บันทึกลำดับที่
             </button>
           </div>
         </form>

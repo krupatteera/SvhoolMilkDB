@@ -12,7 +12,7 @@ const SCHEMAS = {
   Settings: ['key', 'value'],
   AcademicYears: ['id', 'name', 'term1Start', 'term1End', 'term2Start', 'term2End', 'isActive'],
   GradeLevels: ['id', 'academicYearId', 'name', 'sortOrder'],
-  Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName'],
+  Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName', 'sortOrder'],
   Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password'],
   HomeroomTeachers: ['id', 'academicYearId', 'classroomId', 'teacherId'],
   Students: ['id', 'academicYearId', 'orderNo', 'fullName', 'classroomId'],
@@ -24,11 +24,14 @@ function writeRowsAsText(sheet, rows) {
   sheet.clearContents();
   if (!rows || rows.length === 0) return;
   var numRows = rows.length;
-  var numCols = rows[0].length;
+  var numCols = rows.reduce(function(max, r) { return Math.max(max, r.length); }, 0);
   var textRows = rows.map(function(row) {
-    return row.map(function(cell) {
-      return cell === null || cell === undefined ? '' : String(cell);
-    });
+    var out = [];
+    for (var i = 0; i < numCols; i++) {
+      var cell = row[i];
+      out.push(cell === null || cell === undefined ? '' : String(cell));
+    }
+    return out;
   });
   var range = sheet.getRange(1, 1, numRows, numCols);
   range.setNumberFormat('@');

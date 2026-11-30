@@ -30,7 +30,7 @@ export const SHEET_SCHEMAS: Record<string, string[]> = {
   Settings: ['key', 'value'],
   AcademicYears: ['id', 'name', 'term1Start', 'term1End', 'term2Start', 'term2End', 'isActive'],
   GradeLevels: ['id', 'academicYearId', 'name', 'sortOrder'],
-  Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName'],
+  Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName', 'sortOrder'],
   Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password'],
   HomeroomTeachers: ['id', 'academicYearId', 'classroomId', 'teacherId'],
   Students: ['id', 'academicYearId', 'orderNo', 'fullName', 'classroomId'],
@@ -134,6 +134,7 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
       gradeLevelId: String(r[2] || ''),
       roomNumber: String(r[3] || ''),
       displayName: String(r[4] || ''),
+      sortOrder: Number(r[5]) || 0,
     }));
 
   const teachers: Teacher[] = (rowsMap.Teachers || [])
@@ -428,7 +429,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'Settings!A1:B100',
       'AcademicYears!A1:G500',
       'GradeLevels!A1:D2000',
-      'Classrooms!A1:E5000',
+      'Classrooms!A1:F5000',
       'Teachers!A1:F5000',
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
@@ -455,7 +456,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'Settings!A1:B100',
       'AcademicYears!A1:G500',
       'GradeLevels!A1:D2000',
-      'Classrooms!A1:E5000',
+      'Classrooms!A1:F5000',
       'Teachers!A1:F5000',
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
@@ -592,7 +593,7 @@ export async function saveClassrooms(ctx: DbConnectionContext, items: Classroom[
   await replaceSheetValues(
     ctx,
     'Classrooms',
-    items.map((c) => [c.id, c.academicYearId, c.gradeLevelId, c.roomNumber, c.displayName])
+    items.map((c) => [c.id, c.academicYearId, c.gradeLevelId, c.roomNumber, c.displayName, c.sortOrder || 0])
   );
 }
 

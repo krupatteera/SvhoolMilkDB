@@ -25,6 +25,7 @@ import {
   getTodayIsoDate,
   isDateInAcademicYear,
 } from '../../utils/thaiDate';
+import { sortClassrooms } from '../../utils/sort';
 import { confirmDelete, showWarning } from '../../utils/swal';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import { Modal } from '../ui/Modal';
@@ -71,10 +72,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   );
 
   const yearRooms = useMemo(
-    () =>
-      db.classrooms
-        .filter((c) => c.academicYearId === academicYearId)
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th')),
+    () => sortClassrooms(db.classrooms.filter((c) => c.academicYearId === academicYearId)),
     [db.classrooms, academicYearId]
   );
 

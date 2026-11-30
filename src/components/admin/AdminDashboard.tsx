@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { AppDatabase, MILK_STATUS_META, MilkStatus } from '../../types';
 import { formatThaiDate, getTodayIsoDate, getCurrentYearMonth } from '../../utils/thaiDate';
+import { sortClassrooms } from '../../utils/sort';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import {
   MilkStatusDoughnutChart,
@@ -33,7 +34,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const selectedMonth = selectedDate ? selectedDate.slice(0, 7) : getCurrentYearMonth();
 
   const yearClassrooms = useMemo(
-    () => db.classrooms.filter((c) => c.academicYearId === academicYearId),
+    () => sortClassrooms(db.classrooms.filter((c) => c.academicYearId === academicYearId)),
     [db.classrooms, academicYearId]
   );
 

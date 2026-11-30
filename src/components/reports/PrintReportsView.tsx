@@ -11,6 +11,7 @@ import {
   getTodayIsoDate,
   buildIsoDate,
 } from '../../utils/thaiDate';
+import { sortClassrooms } from '../../utils/sort';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import { ThaiMonthPicker } from '../ui/ThaiMonthPicker';
 
@@ -60,9 +61,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   );
 
   const yearRooms = useMemo(() => {
-    const all = db.classrooms
-      .filter((c) => c.academicYearId === yearId)
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th'));
+    const all = sortClassrooms(db.classrooms.filter((c) => c.academicYearId === yearId));
 
     if (restrictToTeacherId) {
       const assignedIds = new Set(

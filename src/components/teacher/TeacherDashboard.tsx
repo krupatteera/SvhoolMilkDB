@@ -15,6 +15,7 @@ import {
   getCurrentYearMonth,
   getNearestSchoolDay,
 } from '../../utils/thaiDate';
+import { sortClassrooms } from '../../utils/sort';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import {
   MilkStatusDoughnutChart,
@@ -59,9 +60,11 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
 
   // Show strictly ONLY the classrooms assigned to this homeroom teacher
   const myClassrooms = useMemo(() => {
-    return db.classrooms
-      .filter((c) => c.academicYearId === academicYearId && assignedClassroomIds.has(c.id))
-      .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th'));
+    return sortClassrooms(
+      db.classrooms.filter(
+        (c) => c.academicYearId === academicYearId && assignedClassroomIds.has(c.id)
+      )
+    );
   }, [db.classrooms, academicYearId, assignedClassroomIds]);
 
   const myClassroomSet = useMemo(

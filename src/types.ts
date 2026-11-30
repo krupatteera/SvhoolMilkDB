@@ -33,6 +33,7 @@ export interface Classroom {
   gradeLevelId: string;
   roomNumber: string; // e.g., 1
   displayName: string; // e.g., ป.1/1
+  sortOrder: number;
 }
 
 export interface Teacher {

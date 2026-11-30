@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Plus, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
 import { AcademicYear, Classroom, HomeroomTeacher, Teacher } from '../../types';
 import { confirmDelete, showWarning } from '../../utils/swal';
+import { sortClassrooms } from '../../utils/sort';
 import { Modal } from '../ui/Modal';
 import { generateId } from '../../services/sheetsDb';
 
@@ -28,10 +29,7 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
   const yearId = academicYear?.id || '';
 
   const yearRooms = useMemo(
-    () =>
-      classrooms
-        .filter((c) => c.academicYearId === yearId)
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th')),
+    () => sortClassrooms(classrooms.filter((c) => c.academicYearId === yearId)),
     [classrooms, yearId]
   );
 

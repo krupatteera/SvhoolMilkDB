@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { AcademicYear, Classroom, Student } from '../../types';
 import { confirmAction, confirmDelete, showError, showWarning } from '../../utils/swal';
+import { sortClassrooms } from '../../utils/sort';
 import {
   downloadStudentTemplate,
   exportStudentsExcel,
@@ -39,10 +40,7 @@ export const StudentsView: React.FC<StudentsViewProps> = ({
   const yearId = academicYear?.id || '';
 
   const yearRooms = useMemo(
-    () =>
-      classrooms
-        .filter((c) => c.academicYearId === yearId)
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, 'th')),
+    () => sortClassrooms(classrooms.filter((c) => c.academicYearId === yearId)),
     [classrooms, yearId]
   );
 
