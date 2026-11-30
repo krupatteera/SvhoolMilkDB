@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Plus,
   Pencil,
@@ -8,10 +8,18 @@ import {
   ArrowUp,
   ArrowDown,
   ListOrdered,
+  FileSpreadsheet,
+  Upload,
+  Download,
 } from 'lucide-react';
 import { AcademicYear, Classroom, GradeLevel } from '../../types';
-import { confirmDelete, showWarning } from '../../utils/swal';
+import { confirmAction, confirmDelete, showError, showWarning } from '../../utils/swal';
 import { sortClassrooms, sortGradeLevels } from '../../utils/sort';
+import {
+  downloadClassroomTemplate,
+  exportClassroomsExcel,
+  parseClassroomsExcel,
+} from '../../utils/excel';
 import { Modal } from '../ui/Modal';
 import { generateId } from '../../services/sheetsDb';
 
@@ -51,6 +59,8 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     { type: 'grade'; item: GradeLevel } | { type: 'room'; item: Classroom } | null
   >(null);
   const [newOrderValue, setNewOrderValue] = useState(1);
+
+  const roomFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const yearId = academicYear?.id || '';
 
@@ -290,6 +300,110 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
     await onSaveClassrooms(classrooms.filter((c) => c.id !== room.id));
   };
 
+  const handleDeleteAllRooms = async () => {
+    if (yearRooms.length === 0) {
+      await showWarning('ไม่มีข้อมูลห้องเรียนให้ลบ');
+      return;
+    }
+    const ok = await confirmDelete(
+      `ลบห้องเรียนทั้งหมด (${yearRooms.length} ห้อง)?`,
+      `ห้องเรียนทั้งหมดในปีการศึกษา ${academicYear.name} จะถูกลบออกจากระบบถาวร`
+    );
+    if (!ok) return;
+    await onSaveClassrooms(classrooms.filter((c) => c.academicYearId !== yearId));
+  };
+
+  const handleImportRoomsExcel = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const rows = await parseClassroomsExcel(file);
+      if (rows.length === 0) {
+        await showWarning('ไม่พบข้อมูลในไฟล์ Excel', 'กรุณาตรวจสอบคอลัมน์ตาม Template');
+        return;
+      }
+
+      const existingGradeByName = new Map(
+        yearGrades.map((g) => [g.name.trim().toLowerCase(), g])
+      );
+      const missingGradeNames: string[] = [];
+      rows.forEach((r) => {
+        const key = r.gradeName.trim().toLowerCase();
+        if (!existingGradeByName.has(key) && !missingGradeNames.some((n) => n.toLowerCase() === key)) {
+          missingGradeNames.push(r.gradeName.trim());
+        }
+      });
+
+      const confirmSubtext =
+        missingGradeNames.length > 0
+          ? `ข้อมูลจะถูกเพิ่มเข้าสู่ปีการศึกษา ${academicYear.name} (และสร้างชั้นเรียนใหม่ ${missingGradeNames.length} ชั้นอัตโนมัติ: ${missingGradeNames.join(', ')})`
+          : `ข้อมูลจะถูกเพิ่มเข้าสู่ปีการศึกษา ${academicYear.name}`;
+
+      const ok = await confirmAction(
+        `นำเข้าข้อมูลห้องเรียน ${rows.length} รายการ?`,
+        confirmSubtext
+      );
+      if (!ok) return;
+
+      let nextGrades = [...gradeLevels];
+      const gradeLookup = new Map(existingGradeByName);
+      if (missingGradeNames.length > 0) {
+        let maxGradeSort = yearGrades.reduce((m, g, idx) => Math.max(m, g.sortOrder || idx + 1), 0);
+        const createdGrades: GradeLevel[] = missingGradeNames.map((name) => {
+          maxGradeSort += 1;
+          const newGrade: GradeLevel = {
+            id: generateId('gr'),
+            academicYearId: yearId,
+            name,
+            sortOrder: maxGradeSort,
+          };
+          gradeLookup.set(name.toLowerCase(), newGrade);
+          return newGrade;
+        });
+        nextGrades = [...gradeLevels, ...createdGrades];
+      }
+
+      const existingRoomKeys = new Set(
+        yearRooms.map((r) => `${r.gradeLevelId}::${r.roomNumber.trim().toLowerCase()}`)
+      );
+      const maxRoomSort = yearRooms.reduce((m, r, idx) => Math.max(m, r.sortOrder || idx + 1), 0);
+      const newRooms: Classroom[] = [];
+
+      rows.forEach((r, idx) => {
+        const grade = gradeLookup.get(r.gradeName.trim().toLowerCase());
+        if (!grade) return;
+        const roomNo = r.roomNumber.trim();
+        const key = `${grade.id}::${roomNo.toLowerCase()}`;
+        if (existingRoomKeys.has(key)) return;
+        existingRoomKeys.add(key);
+
+        newRooms.push({
+          id: generateId('rm'),
+          academicYearId: yearId,
+          gradeLevelId: grade.id,
+          roomNumber: roomNo,
+          displayName: `${grade.name}/${roomNo}`,
+          sortOrder: r.orderNo > 0 ? r.orderNo : maxRoomSort + idx + 1,
+        });
+      });
+
+      if (newRooms.length === 0) {
+        await showWarning('ห้องเรียนทั้งหมดในไฟล์มีอยู่ในระบบแล้ว');
+        return;
+      }
+
+      if (missingGradeNames.length > 0) {
+        await onSaveGradeLevels(nextGrades);
+      }
+      await onSaveClassrooms([...classrooms, ...newRooms]);
+    } catch (err) {
+      console.error(err);
+      await showError('ไม่สามารถอ่านไฟล์ Excel ได้', 'กรุณาตรวจสอบไฟล์ .xlsx หรือ .xls');
+    }
+  };
+
   // --- Shared Quick Order Edit Modal ---
   const openGradeOrderModal = (g: GradeLevel, fallbackOrder: number) => {
     setOrderTarget({ type: 'grade', item: g });
@@ -474,16 +588,63 @@ export const ClassesView: React.FC<ClassesViewProps> = ({
       {/* Tab 2 Content */}
       {activeTab === 'rooms' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <h3 className="text-sm font-bold text-slate-900">รายการห้องเรียน (คลิกลำดับหรือลูกศรเพื่อจัดเรียง)</h3>
-            <button
-              type="button"
-              onClick={openAddRoom}
-              className="h-9 px-3.5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>เพิ่มห้องเรียน</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={downloadClassroomTemplate}
+                className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:border-[#0C7C82] text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-[#26A69A]" />
+                <span>Template Excel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => roomFileInputRef.current?.click()}
+                className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:border-[#0C7C82] text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-4 h-4 text-[#0288D1]" />
+                <span>นำเข้า Excel</span>
+              </button>
+              <input
+                ref={roomFileInputRef}
+                type="file"
+                accept=".xlsx,.xls"
+                onChange={handleImportRoomsExcel}
+                className="hidden"
+              />
+
+              <button
+                type="button"
+                onClick={() => exportClassroomsExcel(yearRooms, yearGrades, academicYear.name)}
+                disabled={yearRooms.length === 0}
+                className="h-9 px-3 rounded-lg border border-slate-200 bg-white hover:border-[#0C7C82] text-slate-700 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Download className="w-4 h-4 text-[#0C7C82]" />
+                <span>ส่งออก Excel</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDeleteAllRooms}
+                disabled={yearRooms.length === 0}
+                className="h-9 px-3 rounded-lg border border-[#EF5350]/40 text-[#D32F2F] hover:bg-[#EF5350]/10 text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>ลบทั้งหมด</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openAddRoom}
+                className="h-9 px-3.5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                <span>เพิ่มห้องเรียน</span>
+              </button>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
