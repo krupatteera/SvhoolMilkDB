@@ -199,7 +199,7 @@ export function getNearestSchoolDay(
   };
 
   // Search backward from startIso
-  const maxOffset = academicYear ? 180 : 30;
+  const maxOffset = academicYear ? 365 : 30;
   for (let offset = 0; offset <= maxOffset; offset++) {
     const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() - offset);
     const iso = buildIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
@@ -215,7 +215,7 @@ export function getNearestSchoolDay(
       if (!/^\d{4}-\d{2}-\d{2}$/.test(c)) continue;
       const [cy, cm, cd] = c.split('-').map(Number);
       const cBase = new Date(cy, cm - 1, cd);
-      for (let offset = 0; offset <= 30; offset++) {
+      for (let offset = 0; offset <= 365; offset++) {
         const dt = new Date(cBase.getFullYear(), cBase.getMonth(), cBase.getDate() + offset);
         const iso = buildIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
         if (isAllowed(iso)) return iso;
@@ -224,5 +224,30 @@ export function getNearestSchoolDay(
   }
 
   return startIso;
+}
+
+export function getSchoolDaysInMonth(
+  yearMonth: string,
+  holidays: Array<{ date: string; name: string }>,
+  academicYear?: {
+    name?: string;
+    term1Start?: string;
+    term1End?: string;
+    term2Start?: string;
+    term2End?: string;
+  }
+): string[] {
+  if (!yearMonth || !/^\d{4}-\d{2}$/.test(yearMonth)) return [];
+  const [y, m] = yearMonth.split('-').map(Number);
+  const daysCount = getDaysInMonth(y, m - 1);
+  const result: string[] = [];
+
+  for (let day = 1; day <= daysCount; day++) {
+    const iso = buildIsoDate(y, m - 1, day);
+    if (getHolidayInfo(iso, holidays).isHoliday) continue;
+    if (academicYear && !isDateInAcademicYear(iso, academicYear).valid) continue;
+    result.push(iso);
+  }
+  return result;
 }
 

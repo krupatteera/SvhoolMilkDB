@@ -51,6 +51,8 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
   );
   const selectedMonth = selectedDate ? selectedDate.slice(0, 7) : getCurrentYearMonth();
 
+  const isStaff = Boolean(teacher.isStaff);
+
   const assignedClassroomIds = useMemo(() => {
     const ids = db.homeroomTeachers
       .filter((h) => h.academicYearId === academicYearId && h.teacherId === teacher.id)
@@ -58,14 +60,13 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     return new Set(ids);
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
-  // Show strictly ONLY the classrooms assigned to this homeroom teacher
+  // Staff sees all classrooms; homeroom teacher sees strictly ONLY assigned classrooms
   const myClassrooms = useMemo(() => {
+    const all = db.classrooms.filter((c) => c.academicYearId === academicYearId);
     return sortClassrooms(
-      db.classrooms.filter(
-        (c) => c.academicYearId === academicYearId && assignedClassroomIds.has(c.id)
-      )
+      isStaff ? all : all.filter((c) => assignedClassroomIds.has(c.id))
     );
-  }, [db.classrooms, academicYearId, assignedClassroomIds]);
+  }, [db.classrooms, academicYearId, assignedClassroomIds, isStaff]);
 
   const myClassroomSet = useMemo(
     () => new Set(myClassrooms.map((c) => c.id)),
@@ -153,10 +154,12 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-bold text-slate-900">
-            สวัสดีคุณครู {teacher.fullName}
+            สวัสดี{isStaff ? 'เจ้าหน้าที่' : 'คุณครู'} {teacher.fullName}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            {myClassrooms.length > 0
+            {isStaff
+              ? `สิทธิ์เจ้าหน้าที่: ดูข้อมูลและเช็คการดื่มนมได้ทุกห้องเรียน (${myClassrooms.length} ห้อง)`
+              : myClassrooms.length > 0
               ? `ห้องเรียนประจำชั้น: ${myClassrooms.map((c) => c.displayName).join(', ')}`
               : 'ยังไม่ได้รับมอบหมายห้องเรียนประจำชั้นในปีการศึกษานี้ (กรุณาติดต่อผู้ดูแลระบบ)'}
             {' · '}วันที่ {formatThaiDate(selectedDate)}

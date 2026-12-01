@@ -9,6 +9,7 @@ import {
   Pencil,
   CheckCheck,
   MessageSquareText,
+  CalendarRange,
 } from 'lucide-react';
 import {
   AcademicYear,
@@ -20,14 +21,18 @@ import {
 } from '../../types';
 import {
   formatThaiDate,
+  formatThaiMonthYear,
+  getCurrentYearMonth,
   getHolidayInfo,
   getNearestSchoolDay,
+  getSchoolDaysInMonth,
   getTodayIsoDate,
   isDateInAcademicYear,
 } from '../../utils/thaiDate';
 import { sortClassrooms } from '../../utils/sort';
-import { confirmDelete, showWarning } from '../../utils/swal';
+import { confirmAction, confirmDelete, showWarning } from '../../utils/swal';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
+import { ThaiMonthPicker } from '../ui/ThaiMonthPicker';
 import { Modal } from '../ui/Modal';
 import { generateId } from '../../services/sheetsDb';
 
@@ -76,6 +81,8 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     [db.classrooms, academicYearId]
   );
 
+  const isStaff = Boolean(teacher.isStaff);
+
   const assignedRoomIds = useMemo(() => {
     return new Set(
       db.homeroomTeachers
@@ -84,10 +91,10 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     );
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
-  // Show strictly ONLY the homeroom classrooms assigned to this teacher
+  // Staff can access ALL classrooms; homeroom teachers see strictly ONLY assigned classrooms
   const myRooms = useMemo(
-    () => yearRooms.filter((r) => assignedRoomIds.has(r.id)),
-    [yearRooms, assignedRoomIds]
+    () => (isStaff ? yearRooms : yearRooms.filter((r) => assignedRoomIds.has(r.id))),
+    [yearRooms, assignedRoomIds, isStaff]
   );
 
   const [selectedRoomId, setSelectedRoomId] = useState('');
@@ -117,6 +124,27 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [noteTargetStudent, setNoteTargetStudent] = useState<{ id: string; name: string } | null>(null);
   const [noteInput, setNoteInput] = useState('');
+
+  // Staff Monthly Bulk Check Modal
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkRoomId, setBulkRoomId] = useState('');
+  const [bulkMonth, setBulkMonth] = useState(getCurrentYearMonth());
+  const [bulkStatus, setBulkStatus] = useState<MilkStatus>('drank');
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkOverwrite, setBulkOverwrite] = useState(true);
+
+  const bulkSchoolDays = useMemo(
+    () => getSchoolDaysInMonth(bulkMonth, yearHolidays, academicYear),
+    [bulkMonth, yearHolidays, academicYear]
+  );
+
+  const bulkStudents = useMemo(
+    () =>
+      db.students
+        .filter((s) => s.academicYearId === academicYearId && s.classroomId === bulkRoomId)
+        .sort((a, b) => a.orderNo - b.orderNo),
+    [db.students, academicYearId, bulkRoomId]
+  );
 
   useEffect(() => {
     const existingMap = new Map<string, DraftRow>();
@@ -267,6 +295,89 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     await onSaveMilkRecords([...unaffected, ...newForDay]);
   };
 
+  const openBulkMonthModal = () => {
+    if (!isStaff || myRooms.length === 0) return;
+    setBulkRoomId(selectedRoomId || myRooms[0].id);
+    setBulkMonth(selectedDate ? selectedDate.slice(0, 7) : getCurrentYearMonth());
+    setBulkStatus('drank');
+    setBulkNote('');
+    setBulkOverwrite(true);
+    setBulkModalOpen(true);
+  };
+
+  const handleSaveBulkMonth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bulkRoomId) {
+      await showWarning('กรุณาเลือกห้องเรียน');
+      return;
+    }
+    if (bulkStudents.length === 0) {
+      await showWarning('ไม่มีรายชื่อนักเรียนในห้องเรียนนี้');
+      return;
+    }
+    if (bulkSchoolDays.length === 0) {
+      await showWarning(
+        'ไม่พบวันเปิดเรียนในเดือนที่เลือก',
+        'เดือนที่เลือกไม่มีวันเปิดเรียนตามปฏิทินและช่วงภาคเรียนของปีการศึกษานี้'
+      );
+      return;
+    }
+
+    const roomObj = myRooms.find((r) => r.id === bulkRoomId);
+    const statusLabel = MILK_STATUS_META[bulkStatus].label;
+    const totalCount = bulkStudents.length * bulkSchoolDays.length;
+
+    const ok = await confirmAction(
+      `เช็คการดื่มนมทั้งเดือน ห้อง ${roomObj?.displayName || ''}?`,
+      `เดือน ${formatThaiMonthYear(bulkMonth)} (${bulkSchoolDays.length} วันเปิดเรียน × ${bulkStudents.length} คน = ${totalCount} รายการ) สถานะ "${statusLabel}"`
+    );
+    if (!ok) return;
+
+    const daySet = new Set(bulkSchoolDays);
+    const nowIso = new Date().toISOString();
+    const existingMap = new Map<string, MilkRecord>();
+    const untouched: MilkRecord[] = [];
+
+    db.milkRecords.forEach((m) => {
+      if (
+        m.academicYearId === academicYearId &&
+        m.classroomId === bulkRoomId &&
+        daySet.has(m.date)
+      ) {
+        existingMap.set(`${m.studentId}_${m.date}`, m);
+      } else {
+        untouched.push(m);
+      }
+    });
+
+    const updatedRoomMonth: MilkRecord[] = [];
+    bulkSchoolDays.forEach((isoDate) => {
+      bulkStudents.forEach((stu) => {
+        const key = `${stu.id}_${isoDate}`;
+        const existing = existingMap.get(key);
+        if (existing && !bulkOverwrite) {
+          updatedRoomMonth.push(existing);
+        } else {
+          updatedRoomMonth.push({
+            id: existing?.id || generateId('mlk'),
+            academicYearId,
+            date: isoDate,
+            classroomId: bulkRoomId,
+            studentId: stu.id,
+            status: bulkStatus,
+            note: bulkNote.trim(),
+            recordedBy: teacher.fullName,
+            updatedAt: nowIso,
+          });
+        }
+      });
+    });
+
+    setBulkModalOpen(false);
+    setSelectedRoomId(bulkRoomId);
+    await onSaveMilkRecords([...untouched, ...updatedRoomMonth]);
+  };
+
   const summary = useMemo(() => {
     const c = { drank: 0, not_drank: 0, allergic: 0, absent: 0 };
     drafts.forEach((d) => {
@@ -315,13 +426,26 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           <div>
             <h2 className="text-lg font-bold text-slate-900">เช็คการดื่มนมนักเรียน</h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              แสดงเฉพาะห้องเรียนประจำชั้นของท่าน · ยึดวันที่เปิดเรียนตามปีการศึกษา{' '}
-              {academicYear?.name || '-'}
+              {isStaff
+                ? 'สิทธิ์เจ้าหน้าที่: เช็คการดื่มนมได้ทุกห้องเรียน และเช็คทั้งเดือนในครั้งเดียว'
+                : 'แสดงเฉพาะห้องเรียนประจำชั้นของท่าน'}
+              {' · '}ยึดวันที่เปิดเรียนตามปีการศึกษา {academicYear?.name || '-'}
               {termCheck.valid ? ` (${termCheck.termLabel})` : ''}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            {isStaff && (
+              <button
+                type="button"
+                onClick={openBulkMonthModal}
+                disabled={myRooms.length === 0}
+                className="h-10 px-3.5 rounded-lg border border-[#0288D1] bg-[#0288D1]/8 text-[#0288D1] hover:bg-[#0288D1]/15 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              >
+                <CalendarRange className="w-4 h-4" />
+                <span>เช็คดื่มนมทั้งเดือน (เจ้าหน้าที่)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleMarkAllDrank}
@@ -343,8 +467,8 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           </div>
         </div>
 
-        {/* Unassigned Homeroom Teacher Warning */}
-        {myRooms.length === 0 && (
+        {/* Unassigned Homeroom Teacher Warning (Regular Teachers Only) */}
+        {!isStaff && myRooms.length === 0 && (
           <div className="rounded-xl bg-[#FFCA28]/18 border border-[#FBC02D]/50 px-4 py-3 flex items-center gap-3 text-sm text-[#9A6B00]">
             <AlertTriangle className="w-5 h-5 shrink-0" />
             <div>
@@ -352,6 +476,16 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
               <span>
                 คุณครูจะเช็คการดื่มนมได้เฉพาะชั้นเรียนของตนเองเท่านั้น กรุณาติดต่อผู้ดูแลระบบเพื่อกำหนดครูประจำชั้น
               </span>
+            </div>
+          </div>
+        )}
+
+        {isStaff && myRooms.length === 0 && (
+          <div className="rounded-xl bg-[#FFCA28]/18 border border-[#FBC02D]/50 px-4 py-3 flex items-center gap-3 text-sm text-[#9A6B00]">
+            <AlertTriangle className="w-5 h-5 shrink-0" />
+            <div>
+              <span className="font-bold">ยังไม่มีข้อมูลห้องเรียนในปีการศึกษาปัจจุบัน: </span>
+              <span>กรุณาให้ผู้ดูแลระบบเพิ่มชั้นเรียนและห้องเรียนก่อน</span>
             </div>
           </div>
         )}
@@ -393,7 +527,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-600 mb-1.5">ห้องเรียนประจำชั้นของท่าน</label>
+            <label className="block text-xs font-bold text-slate-600 mb-1.5">
+              {isStaff ? 'เลือกห้องเรียน (สิทธิ์เจ้าหน้าที่ · ทุกห้อง)' : 'ห้องเรียนประจำชั้นของท่าน'}
+            </label>
             <select
               value={selectedRoomId}
               onChange={(e) => setSelectedRoomId(e.target.value)}
@@ -401,7 +537,9 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
               className="w-full h-[42px] px-3.5 bg-white border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82] disabled:bg-slate-50"
             >
               {myRooms.length === 0 ? (
-                <option value="">-- ยังไม่ได้กำหนดห้องประจำชั้น --</option>
+                <option value="">
+                  {isStaff ? '-- ยังไม่มีห้องเรียน --' : '-- ยังไม่ได้กำหนดห้องประจำชั้น --'}
+                </option>
               ) : (
                 myRooms.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -583,6 +721,131 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                 บันทึกหมายเหตุ
               </button>
             </div>
+          </div>
+        </form>
+      </Modal>
+      {/* Staff Monthly Bulk Check Modal */}
+      <Modal
+        open={bulkModalOpen}
+        onClose={() => setBulkModalOpen(false)}
+        title="เช็คการดื่มนมรายห้องทั้งเดือน (สิทธิ์เจ้าหน้าที่)"
+        subtitle={`ปีการศึกษา ${academicYear?.name || '-'} · บันทึกเฉพาะวันเปิดเรียน (เว้นเสาร์-อาทิตย์ และวันหยุดอัตโนมัติ)`}
+        maxWidthClass="max-w-lg"
+      >
+        <form onSubmit={handleSaveBulkMonth} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                เลือกห้องเรียน
+              </label>
+              <select
+                value={bulkRoomId}
+                onChange={(e) => setBulkRoomId(e.target.value)}
+                className="w-full h-[42px] px-3 border border-slate-200 rounded-lg text-sm font-semibold text-slate-800 focus:outline-none focus:border-[#0C7C82]"
+                required
+              >
+                {myRooms.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.displayName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                เลือกเดือน / ปี พ.ศ.
+              </label>
+              <ThaiMonthPicker value={bulkMonth} onChange={setBulkMonth} />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#F8FCFC] border border-[#35B4B0]/40 p-3.5 text-xs space-y-1">
+            <div className="font-bold text-[#0C7C82]">
+              สรุปขอบเขตการบันทึกเดือน {formatThaiMonthYear(bulkMonth)}
+            </div>
+            <div className="text-slate-600 tabular-nums">
+              นักเรียนในห้อง: <strong>{bulkStudents.length}</strong> คน · วันเปิดเรียนตามปีการศึกษา:{' '}
+              <strong>{bulkSchoolDays.length}</strong> วัน
+            </div>
+            {bulkSchoolDays.length === 0 ? (
+              <div className="text-[#D32F2F] font-semibold">
+                ไม่พบวันเปิดเรียนตามภาคเรียนที่ 1/2 ของปีการศึกษา {academicYear?.name || ''} ในเดือนนี้
+              </div>
+            ) : (
+              <div className="text-slate-500 tabular-nums">
+                จะบันทึกทั้งหมด {bulkStudents.length * bulkSchoolDays.length} รายการ (ไม่รวมวันเสาร์-อาทิตย์ และวันหยุดตามปฏิทิน)
+              </div>
+            )}
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              สถานะการดื่มนมทั้งเดือน
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {statusButtons.map((btn) => {
+                const active = bulkStatus === btn.key;
+                return (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    onClick={() => setBulkStatus(btn.key)}
+                    className={`h-10 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      active
+                        ? btn.activeClass
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {btn.icon}
+                    <span>{btn.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              หมายเหตุร่วม (ไม่บังคับ)
+            </label>
+            <input
+              type="text"
+              value={bulkNote}
+              onChange={(e) => setBulkNote(e.target.value)}
+              placeholder="เช่น เช็คดื่มนมประจำเดือน..."
+              className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-[#0C7C82]"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={bulkOverwrite}
+              onChange={(e) => setBulkOverwrite(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-[#0C7C82] focus:ring-[#0C7C82]"
+            />
+            <span>
+              <strong>บันทึกทับข้อมูลเดิม</strong> หากในเดือนนี้มีวันที่เคยเช็คไว้แล้ว (หากไม่ติ๊ก ระบบจะเติมเฉพาะวันที่ยังไม่ได้เช็ค)
+            </span>
+          </label>
+
+          <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setBulkModalOpen(false)}
+              className="h-10 px-4 rounded-lg border border-slate-200 text-slate-600 text-sm font-semibold cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={bulkStudents.length === 0 || bulkSchoolDays.length === 0}
+              className="h-10 px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Save className="w-4 h-4" />
+              <span>ยืนยันเช็คทั้งเดือน</span>
+            </button>
           </div>
         </form>
       </Modal>

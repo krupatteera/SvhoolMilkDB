@@ -65,7 +65,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F4F9FA] text-slate-800">
+    <div className="min-h-screen flex bg-[#F4F9FA] text-slate-800 print:block print:min-h-0 print:bg-white">
       {/* Mobile Slide-out Backdrop (click empty area to hide) */}
       {drawerOpen && (
         <div
@@ -158,7 +158,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 print:block">
         {/* Top Bar */}
         <header className="sticky top-0 z-30 h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
@@ -218,7 +218,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
 
         {/* Main Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1400px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 max-w-[1400px] w-full mx-auto print:p-0 print:m-0 print:max-w-none print:w-full">
           {children}
         </main>
 

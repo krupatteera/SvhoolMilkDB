@@ -41,6 +41,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [isStaff, setIsStaff] = useState(false);
 
   // Quick Order Edit Modal
   const [orderModalOpen, setOrderModalOpen] = useState(false);
@@ -83,6 +84,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
     setFullName('');
     setUsername('');
     setPassword('');
+    setIsStaff(false);
     setModalOpen(true);
   };
 
@@ -92,6 +94,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
     setFullName(t.fullName);
     setUsername(t.username);
     setPassword(t.password);
+    setIsStaff(Boolean(t.isStaff));
     setModalOpen(true);
   };
 
@@ -122,6 +125,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
               fullName: fullName.trim(),
               username: username.trim(),
               password: password.trim(),
+              isStaff,
             }
           : t
       );
@@ -133,11 +137,20 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
         fullName: fullName.trim(),
         username: username.trim(),
         password: password.trim(),
+        isStaff,
       };
       updated = [...teachers, newTeacher];
     }
 
     setModalOpen(false);
+    await onSaveTeachers(updated);
+  };
+
+  const handleToggleStaff = async (teacher: Teacher) => {
+    const nextVal = !Boolean(teacher.isStaff);
+    const updated = teachers.map((t) =>
+      t.id === teacher.id ? { ...t, isStaff: nextVal } : t
+    );
     await onSaveTeachers(updated);
   };
 
@@ -205,6 +218,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
         fullName: r.fullName,
         username: r.username,
         password: r.password,
+        isStaff: Boolean(r.isStaff),
       }));
 
       await onSaveTeachers([...teachers, ...newItems]);
@@ -224,7 +238,7 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
               จัดการข้อมูลครู · ปีการศึกษา {academicYear.name}
             </h2>
             <p className="text-xs sm:text-sm text-slate-500">
-              ทั้งหมด {yearTeachers.length} คน · รองรับนำเข้า/ส่งออกไฟล์ Excel และแก้ไขลำดับที่
+              ทั้งหมด {yearTeachers.length} คน · สิทธิ์เจ้าหน้าที่ {yearTeachers.filter((t) => t.isStaff).length} คน · รองรับนำเข้า/ส่งออกไฟล์ Excel และแก้ไขลำดับที่
             </p>
           </div>
 
@@ -318,63 +332,100 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
                 <th className="px-4 py-3 font-semibold">ชื่อ-นามสกุล</th>
                 <th className="px-4 py-3 font-semibold">รหัสผู้ใช้งาน</th>
                 <th className="px-4 py-3 font-semibold">รหัสผ่าน</th>
+                <th className="px-4 py-3 font-semibold text-center">เจ้าหน้าที่</th>
                 <th className="px-4 py-3 font-semibold text-right">จัดการ</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredTeachers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-12 text-center text-slate-400">
+                  <td colSpan={6} className="px-4 py-12 text-center text-slate-400">
                     ยังไม่มีข้อมูลครูในปีการศึกษา {academicYear.name}
                   </td>
                 </tr>
               ) : (
-                filteredTeachers.map((t) => (
-                  <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3 tabular-nums">
-                      <button
-                        type="button"
-                        onClick={() => openOrderEdit(t)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-[#35B4B0]/20 text-slate-700 hover:text-[#0C7C82] text-xs font-bold transition-colors cursor-pointer"
-                        title="คลิกเพื่อแก้ไขลำดับที่"
-                      >
-                        <span>{t.orderNo}</span>
-                        <ListOrdered className="w-3 h-3 opacity-60" />
-                      </button>
-                    </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900">{t.fullName}</td>
-                    <td className="px-4 py-3 font-mono-num text-slate-700">{t.username}</td>
-                    <td className="px-4 py-3 font-mono-num text-slate-600">
-                      {showPasswords ? t.password : '••••••'}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openOrderEdit(t)}
-                        className="p-2 rounded-lg text-slate-500 hover:text-[#0288D1] hover:bg-[#0288D1]/10 cursor-pointer"
-                        title="แก้ไขลำดับที่"
-                      >
-                        <ListOrdered className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(t)}
-                        className="p-2 rounded-lg text-slate-600 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer"
-                        title="แก้ไขข้อมูล"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(t)}
-                        className="p-2 rounded-lg text-slate-600 hover:text-[#D32F2F] hover:bg-[#EF5350]/12 cursor-pointer"
-                        title="ลบ"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))
+                filteredTeachers.map((t) => {
+                  const staffOn = Boolean(t.isStaff);
+                  return (
+                    <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="px-4 py-3 tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => openOrderEdit(t)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-[#35B4B0]/20 text-slate-700 hover:text-[#0C7C82] text-xs font-bold transition-colors cursor-pointer"
+                          title="คลิกเพื่อแก้ไขลำดับที่"
+                        >
+                          <span>{t.orderNo}</span>
+                          <ListOrdered className="w-3 h-3 opacity-60" />
+                        </button>
+                      </td>
+                      <td className="px-4 py-3 font-semibold text-slate-900">{t.fullName}</td>
+                      <td className="px-4 py-3 font-mono-num text-slate-700">{t.username}</td>
+                      <td className="px-4 py-3 font-mono-num text-slate-600">
+                        {showPasswords ? t.password : '••••••'}
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={staffOn}
+                            onClick={() => handleToggleStaff(t)}
+                            title={
+                              staffOn
+                                ? 'เปิดสิทธิ์เจ้าหน้าที่ (เช็คดื่มนมได้ทุกห้องและทั้งเดือน)'
+                                : 'ปิดสิทธิ์เจ้าหน้าที่ (เช็คได้เฉพาะห้องประจำชั้น)'
+                            }
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#0C7C82]/30 ${
+                              staffOn
+                                ? 'bg-[#0C7C82] border-[#0C7C82]'
+                                : 'bg-slate-200 border-slate-300'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                staffOn ? 'translate-x-5' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                          <span
+                            className={`text-xs font-semibold min-w-[30px] text-left ${
+                              staffOn ? 'text-[#0C7C82]' : 'text-slate-400'
+                            }`}
+                          >
+                            {staffOn ? 'เปิด' : 'ปิด'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openOrderEdit(t)}
+                          className="p-2 rounded-lg text-slate-500 hover:text-[#0288D1] hover:bg-[#0288D1]/10 cursor-pointer"
+                          title="แก้ไขลำดับที่"
+                        >
+                          <ListOrdered className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(t)}
+                          className="p-2 rounded-lg text-slate-600 hover:text-[#0C7C82] hover:bg-[#35B4B0]/12 cursor-pointer"
+                          title="แก้ไขข้อมูล"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(t)}
+                          className="p-2 rounded-lg text-slate-600 hover:text-[#D32F2F] hover:bg-[#EF5350]/12 cursor-pointer"
+                          title="ลบ"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -437,6 +488,29 @@ export const TeachersView: React.FC<TeachersViewProps> = ({
               className="w-full h-10 px-3.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-[#0C7C82]"
               required
             />
+          </div>
+          <div className="flex items-center justify-between gap-3 p-3 rounded-lg bg-[#F8FCFC] border border-slate-200">
+            <div>
+              <div className="text-sm font-semibold text-slate-800">สิทธิ์เจ้าหน้าที่</div>
+              <div className="text-xs text-slate-500">
+                สามารถเช็คการดื่มนมได้ทุกห้องเรียน และเช็คดื่มนมทั้งเดือนในครั้งเดียว
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isStaff}
+              onClick={() => setIsStaff((v) => !v)}
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                isStaff ? 'bg-[#0C7C82] border-[#0C7C82]' : 'bg-slate-200 border-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  isStaff ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
           <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
             <button

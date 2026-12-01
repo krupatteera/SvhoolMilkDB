@@ -2,8 +2,8 @@ import * as XLSX from 'xlsx';
 import { Classroom, GradeLevel, Student, Teacher } from '../types';
 
 export function downloadTeacherTemplate() {
-  const ws = XLSX.utils.aoa_to_sheet([['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน']]);
-  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }];
+  const ws = XLSX.utils.aoa_to_sheet([['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน', 'เจ้าหน้าที่']]);
+  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Template_ครู');
   XLSX.writeFile(wb, 'แบบฟอร์มนำเข้าข้อมูลครู.xlsx');
@@ -12,11 +12,11 @@ export function downloadTeacherTemplate() {
 export function exportTeachersExcel(teachers: Teacher[], academicYearName: string) {
   const sorted = [...teachers].sort((a, b) => a.orderNo - b.orderNo);
   const rows = [
-    ['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน'],
-    ...sorted.map((t) => [t.orderNo, t.fullName, t.username, t.password]),
+    ['ลำดับที่', 'ชื่อ-นามสกุล', 'รหัสผู้ใช้งาน', 'รหัสผ่าน', 'เจ้าหน้าที่'],
+    ...sorted.map((t) => [t.orderNo, t.fullName, t.username, t.password, t.isStaff ? 'ใช่' : 'ไม่ใช่']),
   ];
   const ws = XLSX.utils.aoa_to_sheet(rows);
-  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }];
+  ws['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 22 }, { wch: 20 }, { wch: 14 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อครู');
   XLSX.writeFile(wb, `รายชื่อครู_ปีการศึกษา_${academicYearName || 'ปัจจุบัน'}.xlsx`);
@@ -24,19 +24,23 @@ export function exportTeachersExcel(teachers: Teacher[], academicYearName: strin
 
 export async function parseTeachersExcel(
   file: File
-): Promise<Array<{ orderNo: number; fullName: string; username: string; password: string }>> {
+): Promise<Array<{ orderNo: number; fullName: string; username: string; password: string; isStaff: boolean }>> {
   const buffer = await file.arrayBuffer();
   const wb = XLSX.read(buffer, { type: 'array' });
   const sheetName = wb.SheetNames[0];
   const ws = wb.Sheets[sheetName];
   const data = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
 
-  const parsed: Array<{ orderNo: number; fullName: string; username: string; password: string }> = [];
+  const parsed: Array<{ orderNo: number; fullName: string; username: string; password: string; isStaff: boolean }> = [];
   data.forEach((row, index) => {
     const orderRaw = row['ลำดับที่'] ?? row['orderNo'] ?? row['ลำดับ'] ?? index + 1;
     const fullName = String(row['ชื่อ-นามสกุล'] ?? row['ชื่อ'] ?? row['fullName'] ?? '').trim();
     const username = String(row['รหัสผู้ใช้งาน'] ?? row['username'] ?? row['ชื่อผู้ใช้'] ?? '').trim();
     const password = String(row['รหัสผ่าน'] ?? row['password'] ?? '').trim();
+    const staffRaw = String(row['เจ้าหน้าที่'] ?? row['isStaff'] ?? row['สิทธิ์เจ้าหน้าที่'] ?? '')
+      .trim()
+      .toLowerCase();
+    const isStaff = ['true', '1', 'ใช่', 'เปิด', 'yes'].includes(staffRaw);
     const orderNo = Number(orderRaw) || index + 1;
     if (fullName && username) {
       parsed.push({
@@ -44,6 +48,7 @@ export async function parseTeachersExcel(
         fullName,
         username,
         password: password || '1234',
+        isStaff,
       });
     }
   });

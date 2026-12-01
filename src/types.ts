@@ -43,6 +43,7 @@ export interface Teacher {
   fullName: string;
   username: string;
   password: string;
+  isStaff?: boolean;
 }
 
 export interface HomeroomTeacher {

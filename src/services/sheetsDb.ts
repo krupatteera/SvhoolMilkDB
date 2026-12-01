@@ -31,7 +31,7 @@ export const SHEET_SCHEMAS: Record<string, string[]> = {
   AcademicYears: ['id', 'name', 'term1Start', 'term1End', 'term2Start', 'term2End', 'isActive'],
   GradeLevels: ['id', 'academicYearId', 'name', 'sortOrder'],
   Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName', 'sortOrder'],
-  Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password'],
+  Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password', 'isStaff'],
   HomeroomTeachers: ['id', 'academicYearId', 'classroomId', 'teacherId'],
   Students: ['id', 'academicYearId', 'orderNo', 'fullName', 'classroomId'],
   MilkRecords: [
@@ -139,14 +139,18 @@ function parseRowsMapToDatabase(rowsMap: Record<string, string[][]>): AppDatabas
 
   const teachers: Teacher[] = (rowsMap.Teachers || [])
     .filter((r) => r[0])
-    .map((r) => ({
-      id: String(r[0]),
-      academicYearId: String(r[1] || ''),
-      orderNo: Number(r[2]) || 0,
-      fullName: String(r[3] || ''),
-      username: String(r[4] || ''),
-      password: String(r[5] || ''),
-    }));
+    .map((r) => {
+      const staffStr = String(r[6] || '').trim().toLowerCase();
+      return {
+        id: String(r[0]),
+        academicYearId: String(r[1] || ''),
+        orderNo: Number(r[2]) || 0,
+        fullName: String(r[3] || ''),
+        username: String(r[4] || ''),
+        password: String(r[5] || ''),
+        isStaff: staffStr === 'true' || staffStr === '1' || staffStr === 'ใช่',
+      };
+    });
 
   const homeroomTeachers: HomeroomTeacher[] = (rowsMap.HomeroomTeachers || [])
     .filter((r) => r[0])
@@ -430,7 +434,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'AcademicYears!A1:G500',
       'GradeLevels!A1:D2000',
       'Classrooms!A1:F5000',
-      'Teachers!A1:F5000',
+      'Teachers!A1:G5000',
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
       'MilkRecords!A1:I100000',
@@ -457,7 +461,7 @@ export async function loadDatabase(ctx: DbConnectionContext): Promise<AppDatabas
       'AcademicYears!A1:G500',
       'GradeLevels!A1:D2000',
       'Classrooms!A1:F5000',
-      'Teachers!A1:F5000',
+      'Teachers!A1:G5000',
       'HomeroomTeachers!A1:D5000',
       'Students!A1:E30000',
       'MilkRecords!A1:I100000',
@@ -601,7 +605,15 @@ export async function saveTeachers(ctx: DbConnectionContext, items: Teacher[]) {
   await replaceSheetValues(
     ctx,
     'Teachers',
-    items.map((t) => [t.id, t.academicYearId, t.orderNo, t.fullName, t.username, t.password])
+    items.map((t) => [
+      t.id,
+      t.academicYearId,
+      t.orderNo,
+      t.fullName,
+      t.username,
+      t.password,
+      t.isStaff ? 'true' : 'false',
+    ])
   );
 }
 

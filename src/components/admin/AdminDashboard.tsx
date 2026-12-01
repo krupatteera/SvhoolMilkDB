@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Users,
   CheckCircle2,
@@ -7,9 +7,17 @@ import {
   UserX,
   School,
   CalendarDays,
+  Clock,
 } from 'lucide-react';
-import { AppDatabase, MILK_STATUS_META, MilkStatus } from '../../types';
-import { formatThaiDate, getTodayIsoDate, getCurrentYearMonth } from '../../utils/thaiDate';
+import { AcademicYear, AppDatabase, MILK_STATUS_META, MilkStatus } from '../../types';
+import {
+  formatThaiDate,
+  getTodayIsoDate,
+  getCurrentYearMonth,
+  getHolidayInfo,
+  getNearestSchoolDay,
+  isDateInAcademicYear,
+} from '../../utils/thaiDate';
 import { sortClassrooms } from '../../utils/sort';
 import { ThaiDatePicker } from '../ui/ThaiDatePicker';
 import {
@@ -22,16 +30,56 @@ import { DashboardSkeleton } from '../ui/LoadingOverlay';
 interface AdminDashboardProps {
   db: AppDatabase;
   academicYearId: string;
+  academicYear?: AcademicYear;
   isLoading: boolean;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   db,
   academicYearId,
+  academicYear,
   isLoading,
 }) => {
-  const [selectedDate, setSelectedDate] = useState(getTodayIsoDate());
+  const yearHolidays = useMemo(
+    () => db.holidays.filter((h) => h.academicYearId === academicYearId),
+    [db.holidays, academicYearId]
+  );
+
+  const [selectedDate, setSelectedDate] = useState(() =>
+    getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
+  );
+  const [roomFilter, setRoomFilter] = useState<'all' | 'pending' | 'done'>('all');
+
+  useEffect(() => {
+    if (!academicYear) return;
+    const termOk = isDateInAcademicYear(selectedDate, academicYear).valid;
+    const isHol = getHolidayInfo(selectedDate, yearHolidays).isHoliday;
+    if (!termOk || isHol) {
+      const nearest = getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear);
+      if (nearest && nearest !== selectedDate) {
+        setSelectedDate(nearest);
+      }
+    }
+  }, [
+    academicYear,
+    academicYear?.id,
+    academicYear?.term1Start,
+    academicYear?.term1End,
+    academicYear?.term2Start,
+    academicYear?.term2End,
+    yearHolidays,
+    selectedDate,
+  ]);
+
   const selectedMonth = selectedDate ? selectedDate.slice(0, 7) : getCurrentYearMonth();
+  const termCheck = useMemo(
+    () => isDateInAcademicYear(selectedDate, academicYear),
+    [selectedDate, academicYear]
+  );
+  const holidayInfo = useMemo(
+    () => getHolidayInfo(selectedDate, yearHolidays),
+    [selectedDate, yearHolidays]
+  );
 
   const yearClassrooms = useMemo(
     () => sortClassrooms(db.classrooms.filter((c) => c.academicYearId === academicYearId)),
@@ -46,11 +94,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const yearTeachers = useMemo(
     () => db.teachers.filter((t) => t.academicYearId === academicYearId),
     [db.teachers, academicYearId]
-  );
-
-  const yearHolidays = useMemo(
-    () => db.holidays.filter((h) => h.academicYearId === academicYearId),
-    [db.holidays, academicYearId]
   );
 
   const dayRecords = useMemo(
@@ -94,6 +137,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, [yearClassrooms, yearStudents, dayRecords]);
 
+  const uncheckedRooms = useMemo(
+    () => classroomBreakdown.filter((r) => r.checkedCount === 0),
+    [classroomBreakdown]
+  );
+
+  const partialRooms = useMemo(
+    () =>
+      classroomBreakdown.filter(
+        (r) => r.checkedCount > 0 && r.totalStudents > 0 && r.checkedCount < r.totalStudents
+      ),
+    [classroomBreakdown]
+  );
+
+  const filteredBreakdown = useMemo(() => {
+    if (roomFilter === 'pending') {
+      return classroomBreakdown.filter(
+        (r) => !(r.totalStudents > 0 && r.checkedCount >= r.totalStudents)
+      );
+    }
+    if (roomFilter === 'done') {
+      return classroomBreakdown.filter(
+        (r) => r.totalStudents > 0 && r.checkedCount >= r.totalStudents
+      );
+    }
+    return classroomBreakdown;
+  }, [classroomBreakdown, roomFilter]);
+
   const monthlyTrend = useMemo(() => {
     const monthRecords = db.milkRecords.filter(
       (m) => m.academicYearId === academicYearId && m.date.startsWith(selectedMonth)
@@ -131,7 +201,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900">ภาพรวมการดื่มนมนักเรียน</h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            ข้อมูลประจำวันที่ {formatThaiDate(selectedDate)} · ครูทั้งหมด {yearTeachers.length} คน · ห้องเรียน {yearClassrooms.length} ห้อง
+            ข้อมูลประจำวันที่ {formatThaiDate(selectedDate)}
+            {academicYear ? ` · ปีการศึกษา ${academicYear.name}` : ''}
+            {termCheck.valid ? ` (${termCheck.termLabel})` : ''}
+            {' · '}ครูทั้งหมด {yearTeachers.length} คน · ห้องเรียน {yearClassrooms.length} ห้อง
           </p>
         </div>
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
@@ -143,10 +216,102 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             value={selectedDate}
             onChange={(d) => d && setSelectedDate(d)}
             holidays={yearHolidays}
+            disableHolidays={true}
+            academicYear={academicYear}
+            restrictToAcademicYear={Boolean(academicYear)}
             className="w-full sm:w-52"
           />
         </div>
       </div>
+
+      {/* Out of term or holiday warning */}
+      {academicYear && !termCheck.valid && (
+        <div className="rounded-xl bg-[#EF5350]/10 border border-[#EF5350]/30 px-4 py-3 flex items-center gap-3 text-sm text-[#C62828]">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <div>
+            <span className="font-bold">วันที่ {formatThaiDate(selectedDate)} อยู่นอกช่วงปีการศึกษา: </span>
+            <span>{termCheck.reason}</span>
+          </div>
+        </div>
+      )}
+
+      {termCheck.valid && holidayInfo.isHoliday && (
+        <div className="rounded-xl bg-[#FFCA28]/18 border border-[#FBC02D]/50 px-4 py-3 flex items-center gap-3 text-sm text-[#9A6B00]">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <div>
+            <span className="font-bold">วันที่ {formatThaiDate(selectedDate)} เป็นวันหยุด: </span>
+            <span>{holidayInfo.reason}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Unchecked Classrooms Banner (Scoped to Active Academic Year Date) */}
+      {yearClassrooms.length > 0 && (
+        <div
+          className={`border rounded-xl p-4 sm:p-5 ${
+            uncheckedRooms.length === 0 && partialRooms.length === 0
+              ? 'bg-[#26A69A]/10 border-[#26A69A]/35'
+              : 'bg-white border-[#FBC02D]/60'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-2">
+              {uncheckedRooms.length === 0 && partialRooms.length === 0 ? (
+                <CheckCircle2 className="w-5 h-5 text-[#0C7C82] shrink-0" />
+              ) : (
+                <Clock className="w-5 h-5 text-[#9A6B00] shrink-0" />
+              )}
+              <h3 className="text-sm font-bold text-slate-900">
+                สถานะการเช็คดื่มนมประจำวันที่ {formatThaiDate(selectedDate)}
+                {termCheck.valid ? ` (${termCheck.termLabel})` : ''}
+              </h3>
+            </div>
+            <div className="text-xs font-semibold tabular-nums text-slate-600">
+              ยังไม่บันทึก {uncheckedRooms.length} ห้อง · บางส่วน {partialRooms.length} ห้อง · ทั้งหมด{' '}
+              {yearClassrooms.length} ห้อง
+            </div>
+          </div>
+
+          {uncheckedRooms.length === 0 && partialRooms.length === 0 ? (
+            <p className="text-xs sm:text-sm text-[#0C7C82] font-medium">
+              ทุกห้องเรียนบันทึกข้อมูลการดื่มนมเรียบร้อยแล้ว
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {uncheckedRooms.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#C62828] mr-1">
+                    ห้องที่ยังไม่เช็คดื่มนม ({uncheckedRooms.length} ห้อง):
+                  </span>
+                  {uncheckedRooms.map((r) => (
+                    <span
+                      key={r.id}
+                      className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-bold bg-[#EF5350]/12 text-[#C62828] border border-[#EF5350]/25"
+                    >
+                      {r.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {partialRooms.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs font-bold text-[#9A6B00] mr-1">
+                    ห้องที่เช็คบางส่วน ({partialRooms.length} ห้อง):
+                  </span>
+                  {partialRooms.map((r) => (
+                    <span
+                      key={r.id}
+                      className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-[#FFCA28]/20 text-[#9A6B00] border border-[#FBC02D]/40 tabular-nums"
+                    >
+                      {r.name} ({r.checkedCount}/{r.totalStudents})
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -239,10 +404,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* Classroom Status Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-slate-900">สรุปผลการบันทึกแยกตามห้องเรียน</h3>
             <p className="text-xs text-slate-500">วันที่ {formatThaiDate(selectedDate)}</p>
+          </div>
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setRoomFilter('all')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                roomFilter === 'all' ? 'bg-white text-[#0C7C82] shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              ทั้งหมด ({classroomBreakdown.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoomFilter('pending')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                roomFilter === 'pending' ? 'bg-white text-[#C62828] shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              ยังไม่เช็ค / ไม่ครบ ({uncheckedRooms.length + partialRooms.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setRoomFilter('done')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                roomFilter === 'done' ? 'bg-white text-[#0C7C82] shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              เช็คครบแล้ว
+            </button>
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -260,14 +454,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {classroomBreakdown.length === 0 ? (
+              {filteredBreakdown.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-4 py-10 text-center text-slate-400">
-                    ยังไม่มีข้อมูลห้องเรียน กรุณาเพิ่มชั้นเรียนและห้องเรียนในเมนูจัดการชั้นเรียน
+                    {classroomBreakdown.length === 0
+                      ? 'ยังไม่มีข้อมูลห้องเรียน กรุณาเพิ่มชั้นเรียนและห้องเรียนในเมนูจัดการชั้นเรียน'
+                      : 'ไม่พบข้อมูลห้องเรียนในเงื่อนไขที่เลือก'}
                   </td>
                 </tr>
               ) : (
-                classroomBreakdown.map((room) => {
+                filteredBreakdown.map((room) => {
                   const done = room.totalStudents > 0 && room.checkedCount >= room.totalStudents;
                   return (
                     <tr key={room.id} className="hover:bg-slate-50/80 transition-colors">

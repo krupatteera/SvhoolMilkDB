@@ -13,7 +13,7 @@ const SCHEMAS = {
   AcademicYears: ['id', 'name', 'term1Start', 'term1End', 'term2Start', 'term2End', 'isActive'],
   GradeLevels: ['id', 'academicYearId', 'name', 'sortOrder'],
   Classrooms: ['id', 'academicYearId', 'gradeLevelId', 'roomNumber', 'displayName', 'sortOrder'],
-  Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password'],
+  Teachers: ['id', 'academicYearId', 'orderNo', 'fullName', 'username', 'password', 'isStaff'],
   HomeroomTeachers: ['id', 'academicYearId', 'classroomId', 'teacherId'],
   Students: ['id', 'academicYearId', 'orderNo', 'fullName', 'classroomId'],
   MilkRecords: ['id', 'academicYearId', 'date', 'classroomId', 'studentId', 'status', 'note', 'recordedBy', 'updatedAt'],

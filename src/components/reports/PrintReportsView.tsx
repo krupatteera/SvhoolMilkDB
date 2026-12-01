@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { Printer, CalendarDays, CalendarRange, Milk, CalendarOff } from 'lucide-react';
 import { AcademicYear, AppDatabase, MilkStatus } from '../../types';
 import {
@@ -9,6 +9,7 @@ import {
   getHolidayInfo,
   getNearestSchoolDay,
   getTodayIsoDate,
+  isDateInAcademicYear,
   buildIsoDate,
 } from '../../utils/thaiDate';
 import { sortClassrooms } from '../../utils/sort';
@@ -54,6 +55,30 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
   );
   const [selectedMonth, setSelectedMonth] = useState(getCurrentYearMonth());
+  const printContainerRef = useRef<HTMLDivElement | null>(null);
+  const [printScale, setPrintScale] = useState(1);
+
+  useEffect(() => {
+    if (!academicYear) return;
+    if (
+      !isDateInAcademicYear(selectedDate, academicYear).valid ||
+      getHolidayInfo(selectedDate, yearHolidays).isHoliday
+    ) {
+      const nearest = getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear);
+      if (nearest && nearest !== selectedDate) {
+        setSelectedDate(nearest);
+      }
+    }
+  }, [
+    academicYear,
+    academicYear?.id,
+    academicYear?.term1Start,
+    academicYear?.term1End,
+    academicYear?.term2Start,
+    academicYear?.term2End,
+    yearHolidays,
+    selectedDate,
+  ]);
 
   const dailyHolidayInfo = useMemo(
     () => getHolidayInfo(selectedDate, yearHolidays),
@@ -169,6 +194,59 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     return totals;
   }, [roomStudents, schoolDays, monthYearNum, monthNum, monthlyMatrixMap]);
 
+  const computePrintScale = useCallback(() => {
+    const el = printContainerRef.current;
+    if (!el) return 1;
+
+    const prevWidth = el.style.width;
+    const prevMaxWidth = el.style.maxWidth;
+    el.style.width = '1040px';
+    el.style.maxWidth = '1040px';
+
+    const contentWidth = Math.max(el.scrollWidth, 1040);
+    const contentHeight = el.scrollHeight;
+
+    el.style.width = prevWidth;
+    el.style.maxWidth = prevMaxWidth;
+
+    const scaleX = 1040 / contentWidth;
+    const scaleY = 702 / Math.max(contentHeight, 1);
+    const nextScale = Math.min(1, scaleX, scaleY);
+    const clamped = Math.max(0.35, Math.floor(nextScale * 1000) / 1000);
+    setPrintScale(clamped);
+    return clamped;
+  }, []);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      computePrintScale();
+    });
+    window.addEventListener('beforeprint', computePrintScale);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('beforeprint', computePrintScale);
+    };
+  }, [
+    computePrintScale,
+    reportMode,
+    selectedDate,
+    selectedMonth,
+    selectedRoomId,
+    roomStudents.length,
+    schoolDays.length,
+  ]);
+
+  const handlePrint = () => {
+    const scale = computePrintScale();
+    if (printContainerRef.current) {
+      printContainerRef.current.style.setProperty('--print-scale', String(scale));
+    }
+    window.print();
+  };
+
+  const isCompactRows = roomStudents.length > 22;
+  const isUltraCompactRows = roomStudents.length > 35;
+
   if (!academicYear) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-slate-500">
@@ -228,6 +306,8 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                 onChange={(d) => d && setSelectedDate(d)}
                 holidays={yearHolidays}
                 disableHolidays={true}
+                academicYear={academicYear}
+                restrictToAcademicYear={true}
               />
             ) : (
               <ThaiMonthPicker value={selectedMonth} onChange={setSelectedMonth} />
@@ -260,21 +340,29 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={handlePrint}
               disabled={!selectedRoom || (reportMode === 'daily' && dailyHolidayInfo.isHoliday)}
               className="w-full sm:w-auto h-[42px] px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               <Printer className="w-4 h-4" />
-              <span>พิมพ์รายงาน / PDF (ขาวดำ แนวนอน)</span>
+              <span>พิมพ์รายงาน / PDF (ขาวดำ แนวนอน 1 หน้า)</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Printable Sheet Document (Landscape, Strictly Black & White, 1-Page Fit) */}
-      <div className="bg-white border border-black rounded-xl p-4 sm:p-5 text-black print-only-container grayscale">
+      {/* Printable Sheet Document (Landscape, Strictly Black & White, Auto-Fit 1-Page) */}
+      <div
+        ref={printContainerRef}
+        style={{ '--print-scale': printScale } as React.CSSProperties}
+        className="bg-white border border-black rounded-xl p-4 sm:p-5 text-black print-only-container grayscale"
+      >
         {/* Compact Official Black & White Report Header */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pb-2 border-b border-black mb-2.5">
+        <div
+          className={`flex flex-col sm:flex-row items-center justify-between gap-3 border-b border-black ${
+            isCompactRows ? 'pb-1.5 mb-1.5' : 'pb-2 mb-2.5'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <div className="w-11 h-11 border border-black p-1 flex items-center justify-center shrink-0 overflow-hidden bg-white">
               {db.settings.logoUrl ? (
@@ -346,8 +434,16 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-[11px] leading-tight border-collapse border border-black text-black">
+                    <div className="overflow-x-auto print-overflow-visible">
+                      <table
+                        className={`w-full leading-tight border-collapse border border-black text-black ${
+                          isUltraCompactRows
+                            ? 'text-[9.5px]'
+                            : isCompactRows
+                            ? 'text-[10px]'
+                            : 'text-[11px]'
+                        }`}
+                      >
                         <thead>
                           <tr className="bg-white text-black">
                             <th
@@ -401,27 +497,32 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                             <>
                               {roomStudents.map((stu) => {
                                 const rec = dailyRecordMap.get(stu.id);
+                                const cellPy = isUltraCompactRows
+                                  ? 'py-[1px]'
+                                  : isCompactRows
+                                  ? 'py-[2px]'
+                                  : 'py-[3px]';
                                 return (
                                   <tr key={stu.id} className="bg-white text-black">
-                                    <td className="border border-black px-2 py-[3px] text-center tabular-nums">
+                                    <td className={`border border-black px-2 ${cellPy} text-center tabular-nums`}>
                                       {stu.orderNo}
                                     </td>
-                                    <td className="border border-black px-2.5 py-[3px]">
+                                    <td className={`border border-black px-2.5 ${cellPy}`}>
                                       {stu.fullName}
                                     </td>
-                                    <td className="border border-black px-2 py-[3px] text-center text-xs">
+                                    <td className={`border border-black px-2 ${cellPy} text-center`}>
                                       {rec?.status === 'drank' ? renderStatusSymbol('drank') : ''}
                                     </td>
-                                    <td className="border border-black px-2 py-[3px] text-center text-xs">
+                                    <td className={`border border-black px-2 ${cellPy} text-center`}>
                                       {rec?.status === 'not_drank' ? renderStatusSymbol('not_drank') : ''}
                                     </td>
-                                    <td className="border border-black px-2 py-[3px] text-center">
+                                    <td className={`border border-black px-2 ${cellPy} text-center`}>
                                       {rec?.status === 'allergic' ? renderStatusSymbol('allergic') : ''}
                                     </td>
-                                    <td className="border border-black px-2 py-[3px] text-center">
+                                    <td className={`border border-black px-2 ${cellPy} text-center`}>
                                       {rec?.status === 'absent' ? renderStatusSymbol('absent') : ''}
                                     </td>
-                                    <td className="border border-black px-2.5 py-[3px]">
+                                    <td className={`border border-black px-2.5 ${cellPy}`}>
                                       {rec?.note || ''}
                                     </td>
                                   </tr>
@@ -477,8 +578,12 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
             {/* Report Body: Monthly Matrix (Excludes Sat-Sun & Holidays) */}
             {reportMode === 'monthly' && (
               <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[10px] leading-tight border-collapse border border-black text-black">
+                <div className="overflow-x-auto print-overflow-visible">
+                  <table
+                    className={`w-full leading-tight border-collapse border border-black text-black ${
+                      isUltraCompactRows ? 'text-[9px]' : 'text-[10px]'
+                    }`}
+                  >
                     <thead>
                       <tr className="bg-white text-black">
                         <th className="border border-black px-1 py-1 text-center w-7 font-bold">ที่</th>
@@ -521,12 +626,13 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                         <>
                           {roomStudents.map((stu) => {
                             const totals = { drank: 0, not_drank: 0, allergic: 0, absent: 0 };
+                            const cellPy = isUltraCompactRows ? 'py-[1px]' : 'py-[2px]';
                             return (
                               <tr key={stu.id} className="bg-white text-black">
-                                <td className="border border-black px-1 py-[2px] text-center tabular-nums">
+                                <td className={`border border-black px-1 ${cellPy} text-center tabular-nums`}>
                                   {stu.orderNo}
                                 </td>
-                                <td className="border border-black px-1.5 py-[2px] whitespace-nowrap">
+                                <td className={`border border-black px-1.5 ${cellPy} whitespace-nowrap`}>
                                   {stu.fullName}
                                 </td>
                                 {schoolDays.map((d) => {
@@ -536,22 +642,22 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
                                   return (
                                     <td
                                       key={d}
-                                      className="border border-black px-0.5 py-[2px] text-center"
+                                      className={`border border-black px-0.5 ${cellPy} text-center`}
                                     >
                                       {renderStatusSymbol(st)}
                                     </td>
                                   );
                                 })}
-                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                <td className={`border border-black px-1 ${cellPy} text-center font-bold tabular-nums`}>
                                   {totals.drank}
                                 </td>
-                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                <td className={`border border-black px-1 ${cellPy} text-center font-bold tabular-nums`}>
                                   {totals.not_drank}
                                 </td>
-                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                <td className={`border border-black px-1 ${cellPy} text-center font-bold tabular-nums`}>
                                   {totals.allergic}
                                 </td>
-                                <td className="border border-black px-1 py-[2px] text-center font-bold tabular-nums">
+                                <td className={`border border-black px-1 ${cellPy} text-center font-bold tabular-nums`}>
                                   {totals.absent}
                                 </td>
                               </tr>
@@ -604,7 +710,11 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
             )}
 
             {/* Compact Signature Block (Plain Black, Stays on Same Landscape Page) */}
-            <div className="mt-4 pt-2 grid grid-cols-2 gap-8 text-[11px] text-center text-black print-break-inside-avoid">
+            <div
+              className={`grid grid-cols-2 gap-8 text-center text-black print-break-inside-avoid ${
+                isCompactRows ? 'mt-2.5 pt-1 text-[10px]' : 'mt-4 pt-2 text-[11px]'
+              }`}
+            >
               <div>
                 <p>ลงชื่อ......................................................ผู้บันทึกข้อมูล</p>
                 <p className="mt-0.5 text-black">

@@ -729,6 +729,7 @@ export default function App() {
               <AdminDashboard
                 db={db}
                 academicYearId={adminSelectedYear?.id || ''}
+                academicYear={adminSelectedYear}
                 isLoading={isLoadingData}
               />
             )}
@@ -796,60 +797,64 @@ export default function App() {
             )}
           </Suspense>
         </AppShell>
-      ) : (
-        <AppShell
-          roleLabel="ครูผู้สอน"
-          userName={session.teacher.fullName}
-          settings={db.settings}
-          navItems={teacherNavItems}
-          mobileShortcutIds={['dashboard', 'milk-check', 'reports']}
-          activeTab={teacherTab}
-          onTabChange={(id) => setTeacherTab(id as TeacherTab)}
-          academicYears={db.academicYears}
-          selectedAcademicYearId={activeAcademicYear?.id || ''}
-          canSwitchAcademicYear={false}
-          onRefresh={handleRefresh}
-          isRefreshing={isLoadingData}
-          onLogout={handleLogout}
-        >
-          <Suspense
-            fallback={
-              teacherTab === 'dashboard' ? (
-                <DashboardSkeleton />
-              ) : (
-                <TableSkeleton rows={8} cols={5} />
-              )
-            }
+      ) : (() => {
+        const activeTeacher =
+          db.teachers.find((t) => t.id === session.teacher.id) || session.teacher;
+        return (
+          <AppShell
+            roleLabel={activeTeacher.isStaff ? 'เจ้าหน้าที่ (เช็คดื่มนมทุกห้อง)' : 'ครูผู้สอน'}
+            userName={activeTeacher.fullName}
+            settings={db.settings}
+            navItems={teacherNavItems}
+            mobileShortcutIds={['dashboard', 'milk-check', 'reports']}
+            activeTab={teacherTab}
+            onTabChange={(id) => setTeacherTab(id as TeacherTab)}
+            academicYears={db.academicYears}
+            selectedAcademicYearId={activeAcademicYear?.id || ''}
+            canSwitchAcademicYear={false}
+            onRefresh={handleRefresh}
+            isRefreshing={isLoadingData}
+            onLogout={handleLogout}
           >
-            {teacherTab === 'dashboard' && (
-              <TeacherDashboard
-                db={db}
-                teacher={session.teacher}
-                academicYearId={activeAcademicYear?.id || ''}
-                academicYear={activeAcademicYear}
-                isLoading={isLoadingData}
-                onGoToMilkCheck={() => setTeacherTab('milk-check')}
-              />
-            )}
-            {teacherTab === 'milk-check' && (
-              <MilkCheckView
-                db={db}
-                teacher={session.teacher}
-                academicYearId={activeAcademicYear?.id || ''}
-                academicYear={activeAcademicYear}
-                onSaveMilkRecords={handleSaveMilkRecords}
-              />
-            )}
-            {teacherTab === 'reports' && (
-              <PrintReportsView
-                db={db}
-                academicYear={activeAcademicYear}
-                restrictToTeacherId={session.teacher.id}
-              />
-            )}
-          </Suspense>
-        </AppShell>
-      )}
+            <Suspense
+              fallback={
+                teacherTab === 'dashboard' ? (
+                  <DashboardSkeleton />
+                ) : (
+                  <TableSkeleton rows={8} cols={5} />
+                )
+              }
+            >
+              {teacherTab === 'dashboard' && (
+                <TeacherDashboard
+                  db={db}
+                  teacher={activeTeacher}
+                  academicYearId={activeAcademicYear?.id || ''}
+                  academicYear={activeAcademicYear}
+                  isLoading={isLoadingData}
+                  onGoToMilkCheck={() => setTeacherTab('milk-check')}
+                />
+              )}
+              {teacherTab === 'milk-check' && (
+                <MilkCheckView
+                  db={db}
+                  teacher={activeTeacher}
+                  academicYearId={activeAcademicYear?.id || ''}
+                  academicYear={activeAcademicYear}
+                  onSaveMilkRecords={handleSaveMilkRecords}
+                />
+              )}
+              {teacherTab === 'reports' && (
+                <PrintReportsView
+                  db={db}
+                  academicYear={activeAcademicYear}
+                  restrictToTeacherId={activeTeacher.isStaff ? undefined : activeTeacher.id}
+                />
+              )}
+            </Suspense>
+          </AppShell>
+        );
+      })()}
     </>
   );
 }
