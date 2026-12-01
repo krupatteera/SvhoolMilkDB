@@ -186,21 +186,6 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     [dailyAllDate, yearHolidays]
   );
 
-  const roomDailyProgress = useMemo(() => {
-    return myRooms.map((room) => {
-      const total = db.students.filter(
-        (s) => s.academicYearId === academicYearId && s.classroomId === room.id
-      ).length;
-      const checked = db.milkRecords.filter(
-        (m) =>
-          m.academicYearId === academicYearId &&
-          m.date === selectedDate &&
-          m.classroomId === room.id
-      ).length;
-      return { room, total, checked };
-    });
-  }, [myRooms, db.students, db.milkRecords, academicYearId, selectedDate]);
-
   useEffect(() => {
     const existingMap = new Map<string, DraftRow>();
     const recordsForDay = db.milkRecords.filter(
@@ -738,43 +723,6 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             </span>
           </div>
         </div>
-
-        {/* Staff Quick Classroom Switcher with Daily Progress */}
-        {isStaff && roomDailyProgress.length > 0 && (
-          <div className="pt-3 border-t border-slate-100">
-            <div className="text-xs font-bold text-slate-600 mb-2">
-              สลับห้องเรียนอย่างรวดเร็ว · สถานะวันที่ {formatThaiDate(selectedDate)}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {roomDailyProgress.map(({ room, total, checked }) => {
-                const isSelected = room.id === selectedRoomId;
-                const isDone = total > 0 && checked >= total;
-                const isPartial = checked > 0 && checked < total;
-                return (
-                  <button
-                    key={room.id}
-                    type="button"
-                    onClick={() => setSelectedRoomId(room.id)}
-                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums ${
-                      isSelected
-                        ? 'bg-[#0C7C82] text-white border-[#0C7C82] shadow-sm'
-                        : isDone
-                        ? 'bg-[#26A69A]/10 text-[#0C7C82] border-[#26A69A]/30 hover:bg-[#26A69A]/20'
-                        : isPartial
-                        ? 'bg-[#FFCA28]/18 text-[#9A6B00] border-[#FBC02D]/40 hover:bg-[#FFCA28]/30'
-                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-[#0C7C82]'
-                    }`}
-                  >
-                    <span>{room.displayName}</span>
-                    <span className="opacity-80">
-                      ({checked}/{total})
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Student Milk Check Table */}
