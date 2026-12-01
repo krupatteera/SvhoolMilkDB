@@ -46,6 +46,19 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
     [homeroomTeachers, yearId]
   );
 
+  const assignedToOtherRoomIds = useMemo(() => {
+    return new Set(
+      yearAssignments
+        .filter((a) => a.classroomId !== selectedClassroomId)
+        .map((a) => a.teacherId)
+    );
+  }, [yearAssignments, selectedClassroomId]);
+
+  const availableTeachers = useMemo(
+    () => yearTeachers.filter((t) => !assignedToOtherRoomIds.has(t.id)),
+    [yearTeachers, assignedToOtherRoomIds]
+  );
+
   if (!academicYear) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-slate-500">
@@ -63,7 +76,10 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
       return;
     }
     setEditingClassroomId(null);
-    const defaultRoom = yearRooms[0].id;
+    const firstUnassignedRoom = yearRooms.find(
+      (r) => !yearAssignments.some((a) => a.classroomId === r.id)
+    );
+    const defaultRoom = firstUnassignedRoom?.id || yearRooms[0].id;
     setSelectedClassroomId(defaultRoom);
     const existingIds = yearAssignments
       .filter((a) => a.classroomId === defaultRoom)
@@ -151,7 +167,7 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
             กำหนดครูประจำชั้น · ปีการศึกษา {academicYear.name}
           </h2>
           <p className="text-xs sm:text-sm text-slate-500">
-            สามารถเลือกครูประจำชั้นได้มากกว่า 1 คนต่อ 1 ห้องเรียน
+            สามารถเลือกครูประจำชั้นได้มากกว่า 1 คนต่อ 1 ห้องเรียน (ครูที่ถูกกำหนดประจำชั้นแล้วจะไม่แสดงซ้ำในห้องอื่น)
           </p>
         </div>
         <button
@@ -297,37 +313,43 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
               </label>
             </div>
             <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-              {yearTeachers.map((teacher) => {
-                const checked = selectedTeacherIds.includes(teacher.id);
-                return (
-                  <label
-                    key={teacher.id}
-                    className={`flex items-center justify-between px-3.5 py-2.5 cursor-pointer transition-colors ${
-                      checked ? 'bg-[#35B4B0]/10' : 'hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleTeacher(teacher.id)}
-                        className="w-4 h-4 accent-[#0C7C82] rounded"
-                      />
-                      <div>
-                        <div className="text-sm font-semibold text-slate-800">
-                          {teacher.fullName}
+              {availableTeachers.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-slate-400">
+                  ครูทุกคนในปีการศึกษา {academicYear.name} ถูกกำหนดเป็นครูประจำชั้นห้องอื่นครบแล้ว
+                </div>
+              ) : (
+                availableTeachers.map((teacher) => {
+                  const checked = selectedTeacherIds.includes(teacher.id);
+                  return (
+                    <label
+                      key={teacher.id}
+                      className={`flex items-center justify-between px-3.5 py-2.5 cursor-pointer transition-colors ${
+                        checked ? 'bg-[#35B4B0]/10' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleTeacher(teacher.id)}
+                          className="w-4 h-4 accent-[#0C7C82] rounded"
+                        />
+                        <div>
+                          <div className="text-sm font-semibold text-slate-800">
+                            {teacher.fullName}
+                          </div>
+                          <div className="text-xs text-slate-400">@{teacher.username}</div>
                         </div>
-                        <div className="text-xs text-slate-400">@{teacher.username}</div>
                       </div>
-                    </div>
-                    {checked && (
-                      <span className="text-xs font-bold text-[#0C7C82]">
-                        ครูคนที่ {selectedTeacherIds.indexOf(teacher.id) + 1}
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
+                      {checked && (
+                        <span className="text-xs font-bold text-[#0C7C82]">
+                          ครูคนที่ {selectedTeacherIds.indexOf(teacher.id) + 1}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })
+              )}
             </div>
           </div>
 
