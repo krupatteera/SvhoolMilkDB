@@ -20,6 +20,7 @@ interface PrintReportsViewProps {
   db: AppDatabase;
   academicYear?: AcademicYear;
   restrictToTeacherId?: string;
+  prioritizeTeacherId?: string;
 }
 
 const renderStatusSymbol = (status?: MilkStatus) => {
@@ -42,6 +43,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
   db,
   academicYear,
   restrictToTeacherId,
+  prioritizeTeacherId,
 }) => {
   const yearId = academicYear?.id || '';
 
@@ -85,6 +87,15 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
     [selectedDate, yearHolidays]
   );
 
+  const prioritizedRoomIds = useMemo(() => {
+    if (!prioritizeTeacherId) return new Set<string>();
+    return new Set(
+      db.homeroomTeachers
+        .filter((h) => h.academicYearId === yearId && h.teacherId === prioritizeTeacherId)
+        .map((h) => h.classroomId)
+    );
+  }, [db.homeroomTeachers, yearId, prioritizeTeacherId]);
+
   const yearRooms = useMemo(() => {
     const all = sortClassrooms(db.classrooms.filter((c) => c.academicYearId === yearId));
 
@@ -96,8 +107,13 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
       );
       return all.filter((r) => assignedIds.has(r.id));
     }
+    if (prioritizeTeacherId && prioritizedRoomIds.size > 0) {
+      const own = all.filter((r) => prioritizedRoomIds.has(r.id));
+      const others = all.filter((r) => !prioritizedRoomIds.has(r.id));
+      return [...own, ...others];
+    }
     return all;
-  }, [db.classrooms, db.homeroomTeachers, yearId, restrictToTeacherId]);
+  }, [db.classrooms, db.homeroomTeachers, yearId, restrictToTeacherId, prioritizeTeacherId, prioritizedRoomIds]);
 
   const [selectedRoomId, setSelectedRoomId] = useState('');
 
@@ -332,6 +348,7 @@ export const PrintReportsView: React.FC<PrintReportsViewProps> = ({
               {yearRooms.map((r) => (
                 <option key={r.id} value={r.id}>
                   {r.displayName}
+                  {prioritizedRoomIds.has(r.id) ? ' (ประจำชั้น)' : ''}
                 </option>
               ))}
             </select>

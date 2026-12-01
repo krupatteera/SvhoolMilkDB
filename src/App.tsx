@@ -849,6 +849,7 @@ export default function App() {
                   db={db}
                   academicYear={activeAcademicYear}
                   restrictToTeacherId={activeTeacher.isStaff ? undefined : activeTeacher.id}
+                  prioritizeTeacherId={activeTeacher.isStaff ? activeTeacher.id : undefined}
                 />
               )}
             </Suspense>

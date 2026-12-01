@@ -114,11 +114,16 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     );
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
-  // Staff can access ALL classrooms; homeroom teachers see strictly ONLY assigned classrooms
-  const myRooms = useMemo(
-    () => (isStaff ? yearRooms : yearRooms.filter((r) => assignedRoomIds.has(r.id))),
-    [yearRooms, assignedRoomIds, isStaff]
-  );
+  // Staff can access ALL classrooms (with their own homeroom classrooms listed first);
+  // homeroom teachers see strictly ONLY assigned classrooms
+  const myRooms = useMemo(() => {
+    if (!isStaff) {
+      return yearRooms.filter((r) => assignedRoomIds.has(r.id));
+    }
+    const ownRooms = yearRooms.filter((r) => assignedRoomIds.has(r.id));
+    const otherRooms = yearRooms.filter((r) => !assignedRoomIds.has(r.id));
+    return [...ownRooms, ...otherRooms];
+  }, [yearRooms, assignedRoomIds, isStaff]);
 
   const [selectedRoomId, setSelectedRoomId] = useState('');
 
@@ -702,6 +707,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                 myRooms.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.displayName}
+                    {isStaff && assignedRoomIds.has(r.id) ? ' (ประจำชั้น)' : ''}
                   </option>
                 ))
               )}
@@ -905,6 +911,7 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                 {myRooms.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.displayName}
+                    {isStaff && assignedRoomIds.has(r.id) ? ' (ประจำชั้น)' : ''}
                   </option>
                 ))}
               </select>
@@ -1099,7 +1106,10 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
                         onChange={() => toggleDailyAllRoom(room.id)}
                         className="accent-[#0C7C82] rounded"
                       />
-                      <span className="truncate">{room.displayName}</span>
+                      <span className="truncate">
+                        {room.displayName}
+                        {isStaff && assignedRoomIds.has(room.id) ? ' (ประจำชั้น)' : ''}
+                      </span>
                     </span>
                     <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
                       {doneCount}/{total}

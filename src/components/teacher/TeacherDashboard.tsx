@@ -60,12 +60,17 @@ export const TeacherDashboard: React.FC<TeacherDashboardProps> = ({
     return new Set(ids);
   }, [db.homeroomTeachers, academicYearId, teacher.id]);
 
-  // Staff sees all classrooms; homeroom teacher sees strictly ONLY assigned classrooms
+  // Staff sees all classrooms (own homeroom classrooms first); homeroom teacher sees strictly ONLY assigned classrooms
   const myClassrooms = useMemo(() => {
-    const all = db.classrooms.filter((c) => c.academicYearId === academicYearId);
-    return sortClassrooms(
-      isStaff ? all : all.filter((c) => assignedClassroomIds.has(c.id))
+    const sorted = sortClassrooms(
+      db.classrooms.filter((c) => c.academicYearId === academicYearId)
     );
+    if (!isStaff) {
+      return sorted.filter((c) => assignedClassroomIds.has(c.id));
+    }
+    const own = sorted.filter((c) => assignedClassroomIds.has(c.id));
+    const others = sorted.filter((c) => !assignedClassroomIds.has(c.id));
+    return [...own, ...others];
   }, [db.classrooms, academicYearId, assignedClassroomIds, isStaff]);
 
   const myClassroomSet = useMemo(
