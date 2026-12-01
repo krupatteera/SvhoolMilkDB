@@ -10,6 +10,7 @@ import {
   CheckCheck,
   MessageSquareText,
   CalendarRange,
+  Layers,
 } from 'lucide-react';
 import {
   AcademicYear,
@@ -65,6 +66,28 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
   const [selectedDate, setSelectedDate] = useState(() =>
     getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear)
   );
+
+  useEffect(() => {
+    if (!academicYear) return;
+    if (
+      !isDateInAcademicYear(selectedDate, academicYear).valid ||
+      getHolidayInfo(selectedDate, yearHolidays).isHoliday
+    ) {
+      const nearest = getNearestSchoolDay(getTodayIsoDate(), yearHolidays, academicYear);
+      if (nearest && nearest !== selectedDate) {
+        setSelectedDate(nearest);
+      }
+    }
+  }, [
+    academicYear,
+    academicYear?.id,
+    academicYear?.term1Start,
+    academicYear?.term1End,
+    academicYear?.term2Start,
+    academicYear?.term2End,
+    yearHolidays,
+    selectedDate,
+  ]);
 
   const holidayInfo = useMemo(
     () => getHolidayInfo(selectedDate, yearHolidays),
@@ -145,6 +168,38 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
         .sort((a, b) => a.orderNo - b.orderNo),
     [db.students, academicYearId, bulkRoomId]
   );
+
+  // Staff Daily All-Rooms Check Modal
+  const [dailyAllModalOpen, setDailyAllModalOpen] = useState(false);
+  const [dailyAllDate, setDailyAllDate] = useState(selectedDate);
+  const [dailyAllRoomIds, setDailyAllRoomIds] = useState<string[]>([]);
+  const [dailyAllStatus, setDailyAllStatus] = useState<MilkStatus>('drank');
+  const [dailyAllNote, setDailyAllNote] = useState('');
+  const [dailyAllOverwrite, setDailyAllOverwrite] = useState(true);
+
+  const dailyAllTermCheck = useMemo(
+    () => isDateInAcademicYear(dailyAllDate, academicYear),
+    [dailyAllDate, academicYear]
+  );
+  const dailyAllHolidayInfo = useMemo(
+    () => getHolidayInfo(dailyAllDate, yearHolidays),
+    [dailyAllDate, yearHolidays]
+  );
+
+  const roomDailyProgress = useMemo(() => {
+    return myRooms.map((room) => {
+      const total = db.students.filter(
+        (s) => s.academicYearId === academicYearId && s.classroomId === room.id
+      ).length;
+      const checked = db.milkRecords.filter(
+        (m) =>
+          m.academicYearId === academicYearId &&
+          m.date === selectedDate &&
+          m.classroomId === room.id
+      ).length;
+      return { room, total, checked };
+    });
+  }, [myRooms, db.students, db.milkRecords, academicYearId, selectedDate]);
 
   useEffect(() => {
     const existingMap = new Map<string, DraftRow>();
@@ -378,6 +433,113 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
     await onSaveMilkRecords([...untouched, ...updatedRoomMonth]);
   };
 
+  const openDailyAllRoomsModal = () => {
+    if (!isStaff || myRooms.length === 0) return;
+    setDailyAllDate(selectedDate);
+    setDailyAllRoomIds(myRooms.map((r) => r.id));
+    setDailyAllStatus('drank');
+    setDailyAllNote('');
+    setDailyAllOverwrite(true);
+    setDailyAllModalOpen(true);
+  };
+
+  const toggleDailyAllRoom = (roomId: string) => {
+    setDailyAllRoomIds((prev) =>
+      prev.includes(roomId) ? prev.filter((id) => id !== roomId) : [...prev, roomId]
+    );
+  };
+
+  const selectUncheckedRoomsForDailyAll = () => {
+    const uncheckedIds = myRooms
+      .filter((room) => {
+        const total = db.students.filter(
+          (s) => s.academicYearId === academicYearId && s.classroomId === room.id
+        ).length;
+        const checked = db.milkRecords.filter(
+          (m) =>
+            m.academicYearId === academicYearId &&
+            m.date === dailyAllDate &&
+            m.classroomId === room.id
+        ).length;
+        return total > 0 && checked < total;
+      })
+      .map((r) => r.id);
+    setDailyAllRoomIds(uncheckedIds);
+  };
+
+  const handleSaveDailyAllRooms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dailyAllTermCheck.valid) {
+      await showWarning('วันที่อยู่นอกช่วงปีการศึกษา', dailyAllTermCheck.reason);
+      return;
+    }
+    if (dailyAllHolidayInfo.isHoliday) {
+      await showWarning('ไม่สามารถบันทึกข้อมูลในวันหยุดได้', dailyAllHolidayInfo.reason);
+      return;
+    }
+    if (dailyAllRoomIds.length === 0) {
+      await showWarning('กรุณาเลือกห้องเรียนอย่างน้อย 1 ห้อง');
+      return;
+    }
+
+    const selectedRoomSet = new Set(dailyAllRoomIds);
+    const targetStudents = db.students.filter(
+      (s) => s.academicYearId === academicYearId && selectedRoomSet.has(s.classroomId)
+    );
+    if (targetStudents.length === 0) {
+      await showWarning('ไม่พบรายชื่อนักเรียนในห้องเรียนที่เลือก');
+      return;
+    }
+
+    const statusLabel = MILK_STATUS_META[dailyAllStatus].label;
+    const ok = await confirmAction(
+      `เช็คการดื่มนมรายวัน ${dailyAllRoomIds.length} ห้องเรียน?`,
+      `วันที่ ${formatThaiDate(dailyAllDate)} · นักเรียนทั้งหมด ${targetStudents.length} คน · สถานะ "${statusLabel}"`
+    );
+    if (!ok) return;
+
+    const nowIso = new Date().toISOString();
+    const existingMap = new Map<string, MilkRecord>();
+    const untouched: MilkRecord[] = [];
+
+    db.milkRecords.forEach((m) => {
+      if (
+        m.academicYearId === academicYearId &&
+        m.date === dailyAllDate &&
+        selectedRoomSet.has(m.classroomId)
+      ) {
+        existingMap.set(`${m.classroomId}_${m.studentId}`, m);
+      } else {
+        untouched.push(m);
+      }
+    });
+
+    const newForDay: MilkRecord[] = [];
+    targetStudents.forEach((stu) => {
+      const key = `${stu.classroomId}_${stu.id}`;
+      const existing = existingMap.get(key);
+      if (existing && !dailyAllOverwrite) {
+        newForDay.push(existing);
+      } else {
+        newForDay.push({
+          id: existing?.id || generateId('mlk'),
+          academicYearId,
+          date: dailyAllDate,
+          classroomId: stu.classroomId,
+          studentId: stu.id,
+          status: dailyAllStatus,
+          note: dailyAllNote.trim(),
+          recordedBy: teacher.fullName,
+          updatedAt: nowIso,
+        });
+      }
+    });
+
+    setDailyAllModalOpen(false);
+    setSelectedDate(dailyAllDate);
+    await onSaveMilkRecords([...untouched, ...newForDay]);
+  };
+
   const summary = useMemo(() => {
     const c = { drank: 0, not_drank: 0, allergic: 0, absent: 0 };
     drafts.forEach((d) => {
@@ -436,15 +598,26 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-2.5">
             {isStaff && (
-              <button
-                type="button"
-                onClick={openBulkMonthModal}
-                disabled={myRooms.length === 0}
-                className="h-10 px-3.5 rounded-lg border border-[#0288D1] bg-[#0288D1]/8 text-[#0288D1] hover:bg-[#0288D1]/15 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <CalendarRange className="w-4 h-4" />
-                <span>เช็คดื่มนมทั้งเดือน (เจ้าหน้าที่)</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={openDailyAllRoomsModal}
+                  disabled={myRooms.length === 0}
+                  className="h-10 px-3.5 rounded-lg border border-[#0C7C82] bg-[#0C7C82]/8 text-[#0C7C82] hover:bg-[#0C7C82]/15 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>เช็ครายวันทุกห้อง (เจ้าหน้าที่)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openBulkMonthModal}
+                  disabled={myRooms.length === 0}
+                  className="h-10 px-3.5 rounded-lg border border-[#0288D1] bg-[#0288D1]/8 text-[#0288D1] hover:bg-[#0288D1]/15 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <CalendarRange className="w-4 h-4" />
+                  <span>เช็คดื่มนมทั้งเดือน (เจ้าหน้าที่)</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -565,6 +738,43 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Staff Quick Classroom Switcher with Daily Progress */}
+        {isStaff && roomDailyProgress.length > 0 && (
+          <div className="pt-3 border-t border-slate-100">
+            <div className="text-xs font-bold text-slate-600 mb-2">
+              สลับห้องเรียนอย่างรวดเร็ว · สถานะวันที่ {formatThaiDate(selectedDate)}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {roomDailyProgress.map(({ room, total, checked }) => {
+                const isSelected = room.id === selectedRoomId;
+                const isDone = total > 0 && checked >= total;
+                const isPartial = checked > 0 && checked < total;
+                return (
+                  <button
+                    key={room.id}
+                    type="button"
+                    onClick={() => setSelectedRoomId(room.id)}
+                    className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer tabular-nums ${
+                      isSelected
+                        ? 'bg-[#0C7C82] text-white border-[#0C7C82] shadow-sm'
+                        : isDone
+                        ? 'bg-[#26A69A]/10 text-[#0C7C82] border-[#26A69A]/30 hover:bg-[#26A69A]/20'
+                        : isPartial
+                        ? 'bg-[#FFCA28]/18 text-[#9A6B00] border-[#FBC02D]/40 hover:bg-[#FFCA28]/30'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:border-[#0C7C82]'
+                    }`}
+                  >
+                    <span>{room.displayName}</span>
+                    <span className="opacity-80">
+                      ({checked}/{total})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Student Milk Check Table */}
@@ -845,6 +1055,183 @@ export const MilkCheckView: React.FC<MilkCheckViewProps> = ({
             >
               <Save className="w-4 h-4" />
               <span>ยืนยันเช็คทั้งเดือน</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Staff Daily All-Rooms Check Modal */}
+      <Modal
+        open={dailyAllModalOpen}
+        onClose={() => setDailyAllModalOpen(false)}
+        title="เช็คการดื่มนมรายวันทุกห้องเรียน (สิทธิ์เจ้าหน้าที่)"
+        subtitle={`ปีการศึกษา ${academicYear?.name || '-'} · เลือกห้องเรียนและสถานะเพื่อบันทึกพร้อมกันในวันเดียว`}
+        maxWidthClass="max-w-xl"
+      >
+        <form onSubmit={handleSaveDailyAllRooms} className="space-y-4">
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              วันที่ต้องการเช็ค (พ.ศ.)
+            </label>
+            <ThaiDatePicker
+              value={dailyAllDate}
+              onChange={(d) => d && setDailyAllDate(d)}
+              holidays={yearHolidays}
+              disableHolidays={true}
+              academicYear={academicYear}
+              restrictToAcademicYear={true}
+            />
+          </div>
+
+          {(!dailyAllTermCheck.valid || dailyAllHolidayInfo.isHoliday) && (
+            <div className="rounded-lg bg-[#EF5350]/10 border border-[#EF5350]/30 px-3 py-2 text-xs text-[#C62828] font-medium">
+              {!dailyAllTermCheck.valid
+                ? dailyAllTermCheck.reason
+                : `วันหยุด: ${dailyAllHolidayInfo.reason}`}
+            </div>
+          )}
+
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <label className="text-xs font-bold text-slate-700">
+                เลือกห้องเรียน ({dailyAllRoomIds.length}/{myRooms.length} ห้อง)
+              </label>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setDailyAllRoomIds(myRooms.map((r) => r.id))}
+                  className="text-[#0C7C82] font-semibold hover:underline cursor-pointer"
+                >
+                  เลือกทุกห้อง
+                </button>
+                <span className="text-slate-300">|</span>
+                <button
+                  type="button"
+                  onClick={selectUncheckedRoomsForDailyAll}
+                  className="text-[#0288D1] font-semibold hover:underline cursor-pointer"
+                >
+                  เฉพาะห้องที่ยังไม่เช็คครบ
+                </button>
+                <span className="text-slate-300">|</span>
+                <button
+                  type="button"
+                  onClick={() => setDailyAllRoomIds([])}
+                  className="text-slate-500 hover:underline cursor-pointer"
+                >
+                  ล้างการเลือก
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {myRooms.map((room) => {
+                const checked = dailyAllRoomIds.includes(room.id);
+                const total = db.students.filter(
+                  (s) => s.academicYearId === academicYearId && s.classroomId === room.id
+                ).length;
+                const doneCount = db.milkRecords.filter(
+                  (m) =>
+                    m.academicYearId === academicYearId &&
+                    m.date === dailyAllDate &&
+                    m.classroomId === room.id
+                ).length;
+                return (
+                  <label
+                    key={room.id}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-[#35B4B0]/12 border-[#0C7C82] text-slate-900 font-semibold'
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleDailyAllRoom(room.id)}
+                        className="accent-[#0C7C82] rounded"
+                      />
+                      <span className="truncate">{room.displayName}</span>
+                    </span>
+                    <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                      {doneCount}/{total}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              สถานะการดื่มนม
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {statusButtons.map((btn) => {
+                const active = dailyAllStatus === btn.key;
+                return (
+                  <button
+                    key={btn.key}
+                    type="button"
+                    onClick={() => setDailyAllStatus(btn.key)}
+                    className={`h-10 px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                      active
+                        ? btn.activeClass
+                        : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {btn.icon}
+                    <span>{btn.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1.5">
+              หมายเหตุร่วม (ไม่บังคับ)
+            </label>
+            <input
+              type="text"
+              value={dailyAllNote}
+              onChange={(e) => setDailyAllNote(e.target.value)}
+              placeholder="เช่น เจ้าหน้าที่บันทึกประจำวัน..."
+              className="w-full h-10 px-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:border-[#0C7C82]"
+            />
+          </div>
+
+          <label className="flex items-start gap-2.5 text-xs text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={dailyAllOverwrite}
+              onChange={(e) => setDailyAllOverwrite(e.target.checked)}
+              className="mt-0.5 rounded border-slate-300 text-[#0C7C82] focus:ring-[#0C7C82]"
+            />
+            <span>
+              <strong>บันทึกทับข้อมูลเดิม</strong> ของนักเรียนที่เช็คไว้แล้วในวันนี้ (หากไม่ติ๊ก จะเติมเฉพาะนักเรียนที่ยังไม่ได้เช็ค)
+            </span>
+          </label>
+
+          <div className="pt-3 border-t border-slate-100 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDailyAllModalOpen(false)}
+              className="h-10 px-4 rounded-lg border border-slate-200 text-slate-600 text-sm font-semibold cursor-pointer"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="submit"
+              disabled={
+                dailyAllRoomIds.length === 0 ||
+                !dailyAllTermCheck.valid ||
+                dailyAllHolidayInfo.isHoliday
+              }
+              className="h-10 px-5 rounded-lg bg-[#0C7C82] hover:bg-[#096469] text-white text-sm font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Save className="w-4 h-4" />
+              <span>ยืนยันเช็ครายวัน</span>
             </button>
           </div>
         </form>
