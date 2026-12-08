@@ -6,14 +6,56 @@ import {
   ShieldCheck,
   LogIn,
   Building2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { SystemSettings } from '../types';
+
+const REMEMBER_CREDENTIALS_KEY = 'school_milk_remembered_credentials';
+
+export interface RememberedCredentials {
+  username: string;
+  password: string;
+}
+
+export function loadRememberedCredentials(): RememberedCredentials | null {
+  try {
+    const raw = localStorage.getItem(REMEMBER_CREDENTIALS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RememberedCredentials>;
+    if (typeof parsed.username === 'string' && typeof parsed.password === 'string') {
+      return { username: parsed.username, password: parsed.password };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRememberedCredentials(username: string, password: string): void {
+  try {
+    localStorage.setItem(
+      REMEMBER_CREDENTIALS_KEY,
+      JSON.stringify({ username, password })
+    );
+  } catch {
+    // Ignore storage quota or private mode errors
+  }
+}
+
+export function clearRememberedCredentials(): void {
+  try {
+    localStorage.removeItem(REMEMBER_CREDENTIALS_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 interface LoginScreenProps {
   settings: SystemSettings;
   isLoadingData: boolean;
   activeYearName?: string;
-  onTeacherLogin: (username: string, password: string) => void;
+  onTeacherLogin: (username: string, password: string, rememberMe: boolean) => void;
   onOpenAdminModal: () => void;
 }
 
@@ -24,13 +66,25 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   onTeacherLogin,
   onOpenAdminModal,
 }) => {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [initialCreds] = useState<RememberedCredentials | null>(() =>
+    loadRememberedCredentials()
+  );
+  const [username, setUsername] = useState(() => initialCreds?.username || '');
+  const [password, setPassword] = useState(() => initialCreds?.password || '');
+  const [rememberMe, setRememberMe] = useState(() => Boolean(initialCreds));
+  const [showPassword, setShowPassword] = useState(false);
   const [logoError, setLogoError] = useState(false);
+
+  const handleRememberChange = (checked: boolean) => {
+    setRememberMe(checked);
+    if (!checked) {
+      clearRememberedCredentials();
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onTeacherLogin(username.trim(), password);
+    onTeacherLogin(username.trim(), password, rememberMe);
   };
 
   const displaySchoolName = settings.schoolName || 'โรงเรียน (รอตั้งค่าข้อมูล)';
@@ -113,6 +167,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     <UserCheck className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
+                      name="username"
+                      autoComplete="username"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="ระบุ Username ของครู"
@@ -129,15 +185,39 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete="current-password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="ระบุรหัสผ่าน"
-                      className="w-full h-11 pl-10 pr-4 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0C7C82] focus:ring-2 focus:ring-[#35B4B0]/25 transition-colors"
+                      className="w-full h-11 pl-10 pr-11 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 focus:bg-white focus:outline-none focus:border-[#0C7C82] focus:ring-2 focus:ring-[#35B4B0]/25 transition-colors"
                       required
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'ซ่อนรหัสผ่าน' : 'แสดงรหัสผ่าน'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
                   </div>
                 </div>
+
+                <label className="flex items-center gap-2.5 text-sm text-slate-600 cursor-pointer select-none pt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => handleRememberChange(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 accent-[#0C7C82] cursor-pointer"
+                  />
+                  <span>จดจำชื่อผู้ใช้งานและรหัสผ่าน</span>
+                </label>
 
                 <button
                   type="submit"

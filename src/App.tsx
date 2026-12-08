@@ -62,7 +62,11 @@ import {
   showSuccess,
   showWarning,
 } from './utils/swal';
-import { LoginScreen } from './components/LoginScreen';
+import {
+  LoginScreen,
+  saveRememberedCredentials,
+  clearRememberedCredentials,
+} from './components/LoginScreen';
 import { AdminPinModal } from './components/admin/AdminPinModal';
 import { DirectSheetConnectModal } from './components/ui/DirectSheetConnectModal';
 import { AppShell, NavItem } from './components/layout/AppShell';
@@ -413,7 +417,11 @@ export default function App() {
   };
 
   // --- Auth Handlers ---
-  const handleTeacherLogin = async (username: string, password: string) => {
+  const handleTeacherLogin = async (
+    username: string,
+    password: string,
+    rememberMe: boolean
+  ) => {
     const ok = await ensureReadable();
     if (!ok) return;
 
@@ -434,6 +442,12 @@ export default function App() {
         'ชื่อผู้ใช้งานหรือรหัสผ่านไม่ถูกต้อง (ตรวจสอบปีการศึกษาปัจจุบันกับผู้ดูแลระบบ)'
       );
       return;
+    }
+
+    if (rememberMe) {
+      saveRememberedCredentials(username, password);
+    } else {
+      clearRememberedCredentials();
     }
 
     setTeacherTab('dashboard');
