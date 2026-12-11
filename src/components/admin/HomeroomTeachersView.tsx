@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Plus, Pencil, Trash2, UserPlus, Users } from 'lucide-react';
+import { Plus, Pencil, Trash2, UserPlus, Users, Search, X } from 'lucide-react';
 import { AcademicYear, Classroom, HomeroomTeacher, Teacher } from '../../types';
 import { confirmDelete, showWarning } from '../../utils/swal';
 import { sortClassrooms } from '../../utils/sort';
@@ -25,6 +25,7 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
   const [selectedClassroomId, setSelectedClassroomId] = useState('');
   const [selectedTeacherIds, setSelectedTeacherIds] = useState<string[]>([]);
   const [editingClassroomId, setEditingClassroomId] = useState<string | null>(null);
+  const [teacherSearch, setTeacherSearch] = useState('');
 
   const yearId = academicYear?.id || '';
 
@@ -59,6 +60,16 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
     [yearTeachers, assignedToOtherRoomIds]
   );
 
+  const filteredAvailableTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return availableTeachers;
+    return availableTeachers.filter(
+      (t) =>
+        t.fullName.toLowerCase().includes(q) ||
+        t.username.toLowerCase().includes(q)
+    );
+  }, [availableTeachers, teacherSearch]);
+
   if (!academicYear) {
     return (
       <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-slate-500">
@@ -76,6 +87,7 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
       return;
     }
     setEditingClassroomId(null);
+    setTeacherSearch('');
     const firstUnassignedRoom = yearRooms.find(
       (r) => !yearAssignments.some((a) => a.classroomId === r.id)
     );
@@ -90,6 +102,7 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
 
   const openEditModal = (classroomId: string) => {
     setEditingClassroomId(classroomId);
+    setTeacherSearch('');
     setSelectedClassroomId(classroomId);
     const existingIds = yearAssignments
       .filter((a) => a.classroomId === classroomId)
@@ -312,13 +325,37 @@ export const HomeroomTeachersView: React.FC<HomeroomTeachersViewProps> = ({
                 <span>เลือกครูประจำชั้น (เลือกแล้ว {selectedTeacherIds.length} คน)</span>
               </label>
             </div>
+            <div className="relative mb-2">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={teacherSearch}
+                onChange={(e) => setTeacherSearch(e.target.value)}
+                placeholder="ค้นหาชื่อครู หรือ @username..."
+                className="w-full h-9 pl-9 pr-8 border border-slate-200 rounded-lg text-sm text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#0C7C82]"
+              />
+              {teacherSearch && (
+                <button
+                  type="button"
+                  onClick={() => setTeacherSearch('')}
+                  aria-label="ล้างคำค้นหา"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
             <div className="max-h-64 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
               {availableTeachers.length === 0 ? (
                 <div className="px-4 py-8 text-center text-xs text-slate-400">
                   ครูทุกคนในปีการศึกษา {academicYear.name} ถูกกำหนดเป็นครูประจำชั้นห้องอื่นครบแล้ว
                 </div>
+              ) : filteredAvailableTeachers.length === 0 ? (
+                <div className="px-4 py-8 text-center text-xs text-slate-400">
+                  ไม่พบรายชื่อครูที่ตรงกับ &ldquo;{teacherSearch}&rdquo;
+                </div>
               ) : (
-                availableTeachers.map((teacher) => {
+                filteredAvailableTeachers.map((teacher) => {
                   const checked = selectedTeacherIds.includes(teacher.id);
                   return (
                     <label
